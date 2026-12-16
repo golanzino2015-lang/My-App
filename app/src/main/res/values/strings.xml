@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">My App</string>
-    <string name="service_label">My App</string>
-    <string name="service_description">Shows a floating bubble over other apps. Tap it to select a question on your screen; the screenshot is sent to the AI you chose with your own API key and the answer is copied to your clipboard. In Block Blast it can also read the board from the screen and drag pieces for you (auto-play) or show the best moves (hints). Screenshots of the game never leave your phone.</string>
+    <string name="app_name">Blast Bot</string>
+    <string name="service_label">Blast Bot</string>
+    <string name="service_description">Floats a bubble over Block Blast. It reads the game board from the screen and drags pieces for you (auto-play), or shows the best moves (hints). It only acts in Block Blast, and screenshots of the game never leave your phone.</string>
 </resources>

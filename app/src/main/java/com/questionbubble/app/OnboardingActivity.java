@@ -8,7 +8,6 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,13 +20,12 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Executors;
 
-/** First-launch flow: welcome, permission, API key, done. */
+/** First-launch flow: welcome, permission, done. */
 public class OnboardingActivity extends Activity {
 
     static final String EXTRA_REPLAY = "replay";
-    private static final int PAGES = 4;
+    private static final int PAGES = 3;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private OrbView orb;
@@ -41,9 +39,6 @@ public class OnboardingActivity extends Activity {
     // page 1
     private LinearLayout grantedRow;
     private boolean accessShownGranted;
-    // page 2
-    private KeyField keyField;
-    private Provider chosen;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -166,15 +161,7 @@ public class OnboardingActivity extends Activity {
             orb.setEnergy(0.7f);
             main.postDelayed(() -> orb.setEnergy(0f), 450);
         }
-        if (idx == 3) main.postDelayed(orb::ripple, 300);
-        if (idx == 2) main.postDelayed(() -> {
-            if (page != 2 || keyField == null) return;
-            keyField.editText().requestFocus();
-            android.view.inputmethod.InputMethodManager imm =
-                    getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if (imm != null) imm.showSoftInput(keyField.editText(), 0);
-        }, 650);
-        else hideKeyboard();
+        if (idx == 2) main.postDelayed(orb::ripple, 300);
     }
 
     private void updateButtons() {
@@ -186,11 +173,8 @@ public class OnboardingActivity extends Activity {
                 boolean on = Access.enabled(this);
                 setLabels(on ? "Continue" : "Open settings", on ? null : "Switch greyed out?");
                 break;
-            case 2:
-                setLabels("Verify key", "Skip for now");
-                break;
             default:
-                setLabels("Start using My App", null);
+                setLabels("Let's play", null);
         }
     }
 
@@ -218,9 +202,6 @@ public class OnboardingActivity extends Activity {
                 if (Access.enabled(this)) goTo(2, true);
                 else startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                 break;
-            case 2:
-                verifyKey();
-                break;
             default:
                 Prefs.setOnboarded(this, true);
                 if (!getIntent().getBooleanExtra(EXTRA_REPLAY, false)) {
@@ -233,40 +214,6 @@ public class OnboardingActivity extends Activity {
 
     private void onSecondary() {
         if (page == 1) Sheets.restricted(this);
-        else if (page == 2) goTo(3, true);
-    }
-
-    private void verifyKey() {
-        String key = keyField.text();
-        if (key.isEmpty()) {
-            keyField.setError("Paste your API key first.");
-            return;
-        }
-        Provider provider = chosen;
-        primary.setLoading(true);
-        Executors.newSingleThreadExecutor().execute(() -> {
-            String err = null;
-            try {
-                Ai.verify(provider, key);
-            } catch (Exception e) {
-                err = e.getMessage();
-            }
-            String error = err;
-            main.post(() -> {
-                if (isFinishing()) return;
-                primary.setLoading(false);
-                if (error != null) {
-                    keyField.setError(error);
-                } else {
-                    Prefs.setApiKey(this, provider, key);
-                    Prefs.setProvider(this, provider);
-                    keyField.setOk("Key verified. " + provider.label + " is connected.");
-                    Theme.confirm(keyField);
-                    orb.ripple();
-                    main.postDelayed(() -> goTo(3, true), 700);
-                }
-            });
-        });
     }
 
     private void refreshAccess(boolean animate) {
@@ -285,11 +232,6 @@ public class OnboardingActivity extends Activity {
         }
     }
 
-    private void hideKeyboard() {
-        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
-        if (imm != null && getCurrentFocus() != null) imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
-    }
-
     // ---------------------------------------------------------------- pages
 
     private LinearLayout build(int idx, List<View> parts) {
@@ -297,18 +239,18 @@ public class OnboardingActivity extends Activity {
         p.setOrientation(LinearLayout.VERTICAL);
         switch (idx) {
             case 0: {
-                parts.add(add(p, Theme.text(this, "My App", Theme.Type.OVERLINE), 0));
-                parts.add(add(p, Theme.text(this, "Answers that float above everything.", Theme.Type.DISPLAY), 14));
-                parts.add(add(p, Theme.text(this, "Point at any question on your screen. The answer lands on your clipboard in seconds.", Theme.Type.BODY), 14));
+                parts.add(add(p, Theme.text(this, MainActivity.APP_NAME, Theme.Type.OVERLINE), 0));
+                parts.add(add(p, Theme.text(this, "Block Blast, on autopilot.", Theme.Type.DISPLAY), 14));
+                parts.add(add(p, Theme.text(this, "A bubble that plays Block Blast for you, or shows you the best move when you're stuck.", Theme.Type.BODY), 14));
                 break;
             }
             case 1: {
-                parts.add(add(p, Theme.text(this, "Step 1 of 2", Theme.Type.OVERLINE), 0));
+                parts.add(add(p, Theme.text(this, "One step", Theme.Type.OVERLINE), 0));
                 parts.add(add(p, Theme.text(this, "Allow screen access", Theme.Type.HEADLINE), 12));
-                parts.add(add(p, Theme.text(this, "Turn on My App in Accessibility, the same permission auto-clickers use.", Theme.Type.BODY), 10));
-                parts.add(add(p, feature(R.drawable.ic_layers, "Floats over every app", "Reach it from anywhere"), 22));
-                parts.add(add(p, feature(R.drawable.ic_scan, "Sees only what you select", "Nothing is captured until you scan"), 14));
-                parts.add(add(p, feature(R.drawable.ic_lock, "Private by design", "Images go only to the AI you pick, with your key"), 14));
+                parts.add(add(p, Theme.text(this, "Turn on " + MainActivity.APP_NAME + " in Accessibility, the same permission auto-clickers use.", Theme.Type.BODY), 10));
+                parts.add(add(p, feature(R.drawable.ic_layers, "Floats over the game", "The bubble stays on top of Block Blast"), 22));
+                parts.add(add(p, feature(R.drawable.ic_hand, "Moves pieces for you", "It drags pieces like your finger would"), 14));
+                parts.add(add(p, feature(R.drawable.ic_lock, "Stays on your phone", "Screenshots of the game never leave it"), 14));
                 grantedRow = new LinearLayout(this);
                 grantedRow.setOrientation(LinearLayout.HORIZONTAL);
                 grantedRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -323,45 +265,12 @@ public class OnboardingActivity extends Activity {
                 if (accessShownGranted) parts.add(grantedRow);
                 break;
             }
-            case 2: {
-                chosen = Prefs.provider(this);
-                parts.add(add(p, Theme.text(this, "Step 2 of 2", Theme.Type.OVERLINE), 0));
-                parts.add(add(p, Theme.text(this, "Choose your AI", Theme.Type.HEADLINE), 12));
-                TextView body = Theme.text(this, "", Theme.Type.BODY);
-                parts.add(add(p, body, 10));
-                Provider[] all = Provider.values();
-                String[] names = new String[all.length];
-                for (int i = 0; i < all.length; i++) names[i] = all[i].label;
-                SegmentedView picker = new SegmentedView(this, names, chosen.ordinal());
-                parts.add(add(p, picker, 20));
-                keyField = new KeyField(this);
-                parts.add(add(p, keyField, 12));
-                TextView link = Theme.text(this, "", Theme.Type.LABEL);
-                link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
-                link.setPadding(dp(6), dp(4), 0, dp(4));
-                link.setOnClickListener(v -> Sheets.openUrl(this, chosen.keyUrl));
-                parts.add(add(p, link, 4));
-                Runnable apply = () -> {
-                    body.setText("Paste your " + chosen.label + " API key. It stays on this phone and is only sent to "
-                            + chosen.company + ".");
-                    keyField.setHint(chosen.keyHint);
-                    keyField.setText(Prefs.apiKey(this, chosen));
-                    keyField.clearStatus();
-                    link.setText("Get a key at " + chosen.keySite);
-                };
-                apply.run();
-                picker.setListener(i -> {
-                    chosen = all[i];
-                    apply.run();
-                });
-                break;
-            }
             default: {
                 parts.add(add(p, Theme.text(this, "Ready", Theme.Type.OVERLINE), 0));
                 parts.add(add(p, Theme.text(this, "You're all set.", Theme.Type.DISPLAY), 12));
-                parts.add(add(p, tip("Tap the orb", "Open the menu"), 22));
-                parts.add(add(p, tip("Hold the orb", "Start a scan right away"), 12));
-                parts.add(add(p, tip("Drag it to the X", "Hide it until you need it"), 12));
+                parts.add(add(p, tip("Open Block Blast", "A pill asks if you want me to play"), 22));
+                parts.add(add(p, tip("Tap the bubble", "Auto-play, Hint, or line up the board"), 12));
+                parts.add(add(p, tip("Hold the bubble", "Start auto-play right away"), 12));
             }
         }
         return p;

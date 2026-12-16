@@ -25,7 +25,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: QuestionBubble-apk
+          name: BlastBot-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
       # Direct download, no GitHub login needed:
@@ -36,8 +36,8 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk My-App-BlockBlast.apk
           gh release view block-blast >/dev/null 2>&1 || gh release create block-blast \
-            --title "My App with Block Blast auto-play" \
-            --notes "Latest build of My App with Block Blast auto-play and hints. Install, then turn My App off and on in Accessibility settings." \
+            --title "Blast Bot" \
+            --notes "Latest build of Blast Bot: Block Blast auto-play and hints. Install, then turn Blast Bot on in Accessibility settings." \
             --target "${{ github.sha }}"
           gh release upload block-blast My-App-BlockBlast.apk --clobber
 

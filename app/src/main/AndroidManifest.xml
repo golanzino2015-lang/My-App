@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.INTERNET" />
-
     <!-- Find and open Block Blast (only apps with a home-screen icon are visible) -->
     <queries>
         <intent>
@@ -35,32 +33,6 @@
             android:name=".OnboardingActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".HistoryActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".TypeQuestionActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity=".typequestion"
-            android:theme="@style/OverlayTheme"
-            android:windowSoftInputMode="adjustResize|stateVisible" />
-
-        <activity
-            android:name=".ChatActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity=".chat"
-            android:windowSoftInputMode="adjustResize|stateHidden" />
-
-        <activity
-            android:name=".PickImageActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity=".pick"
-            android:theme="@style/OverlayTheme" />
 
         <service
             android:name=".BubbleService"
