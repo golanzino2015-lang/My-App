@@ -25,14 +25,17 @@ Requires Android 11 or newer.
 
 ## Using it
 
-- **Start it**: tap the bubble → **Auto-play** (or hold the bubble). If Block Blast isn't open,
-  it opens it. When you open Block Blast yourself, a pill at the top asks *"Want me to play?"*
-  (or turn on **Start by itself** in the app).
+- **Start it**: hold the bubble (or tap it → **Guide**) to be shown each move, or tap it →
+  **Auto-play** to have it play. If Block Blast isn't open, it opens it. When you open Block
+  Blast yourself, a pill at the top offers *Guide me* or *Auto* (or turn on **Start by itself**
+  in the app).
 - **While it plays** a pill at the top shows what it's doing. Its buttons switch between
   auto-play and hints, line up the board (⤢), and stop (✕). The orb hides so it doesn't cover
   the board. It pauses when you leave the game and never touches any other app.
-- **Hint** draws each piece where it should go, numbered in the order to place them, with the
-  same number on the piece in the tray. It updates as you play.
+- **Guide** shows one piece at a time: the tray piece to pick up glows, and the spot where it
+  goes lights up in green, with an arrow between them. As soon as you place it, the next piece
+  lights up. On Android 14 and up it screenshots only the game's window, so the highlight stays
+  on steadily; on older phones it blinks off for a moment each time it looks.
 - **If it can't find the board**: in the game, tap the bubble → **Board**, drag the frame onto
   the board and save. It's remembered for your screen size. *Reset board setup* in the app forgets it.
 - When a game ends it waits. Press *Play again* in the game and it carries on.
@@ -63,9 +66,9 @@ Tests: `./gradlew testDebugUnitTest` runs engine self-play games and reads drawn
 app/src/main/java/com/questionbubble/app/
   BlastEngine.java          solver: every order and position of the tray pieces
   BlastVision.java          reads the board and tray from a screenshot
-  BlastPlayer.java          auto-play / hint loop: screenshot, read, solve, drag, learn the aim
+  BlastPlayer.java          auto-play / guide loop: screenshot, read, solve, drag or highlight
   BlastHud.java             control pill at the top while it plays
-  BlastHintView.java        numbered ghost pieces showing the best moves
+  BlastHintView.java        the guide: glowing tray piece, green target spot, arrow
   BlastSetupView.java       line up the board by hand (once)
   BubbleService.java        accessibility service: the bubble, its menu, auto-play
   FloatingBubble.java       orb window: drag, spring, fling, snapping, idle dim

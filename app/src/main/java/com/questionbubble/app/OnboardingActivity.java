@@ -269,8 +269,8 @@ public class OnboardingActivity extends Activity {
                 parts.add(add(p, Theme.text(this, "Ready", Theme.Type.OVERLINE), 0));
                 parts.add(add(p, Theme.text(this, "You're all set.", Theme.Type.DISPLAY), 12));
                 parts.add(add(p, tip("Open Block Blast", "A pill asks if you want me to play"), 22));
-                parts.add(add(p, tip("Tap the bubble", "Auto-play, Hint, or line up the board"), 12));
-                parts.add(add(p, tip("Hold the bubble", "Start auto-play right away"), 12));
+                parts.add(add(p, tip("Tap the bubble", "Guide, Auto-play, or line up the board"), 12));
+                parts.add(add(p, tip("Hold the bubble", "Start the guide: it lights up each piece and where it goes"), 12));
             }
         }
         return p;

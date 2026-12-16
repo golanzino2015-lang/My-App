@@ -65,7 +65,7 @@ final class BlastHud {
             version = " · v" + c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
-        pill.addView(texts(auto ? "Auto-play" : "Hints", "Starting" + version), new LinearLayout.LayoutParams(0, Theme.WRAP, 1));
+        pill.addView(texts(auto ? "Auto-play" : "Guide", "Starting" + version), new LinearLayout.LayoutParams(0, Theme.WRAP, 1));
         modeBtn = iconButton(auto ? R.drawable.ic_bulb : R.drawable.ic_bot, a::switchMode);
         pill.addView(modeBtn);
         pill.addView(iconButton(R.drawable.ic_maximize, a::setup));
@@ -79,8 +79,8 @@ final class BlastHud {
         hideNow();
         LinearLayout pill = basePill();
         pill.addView(texts("Block Blast", "Want me to play?"), new LinearLayout.LayoutParams(0, Theme.WRAP, 1));
-        pill.addView(textButton("Auto-play", true, a::auto));
-        pill.addView(textButton("Hints", false, a::hints));
+        pill.addView(textButton("Guide me", true, a::hints));
+        pill.addView(textButton("Auto", false, a::auto));
         pill.addView(iconButton(R.drawable.ic_x, a::dismiss));
         add(pill);
     }

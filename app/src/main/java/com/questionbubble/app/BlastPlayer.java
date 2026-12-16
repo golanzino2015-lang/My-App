@@ -67,6 +67,11 @@ final class BlastPlayer {
     private int[] pixels, trackPixels;
     private int shotW, shotH;
     private BlastVision.Reading last, hinted;
+    // the one-piece-at-a-time guide
+    private BlastEngine.Plan guidePlan;
+    private int guideStep, guideOdd;
+    private long guideBefore;
+    private boolean windowShots = true; // screenshot only the game's window, so our highlight isn't in it
     private int fails, notPlaced, moves, lines;
     private float trayScale;
     private Pending pending;
@@ -102,6 +107,7 @@ final class BlastPlayer {
         generation++;
         last = null;
         hinted = null;
+        guidePlan = null;
         pending = null;
         fails = 0;
         notPlaced = 0;
@@ -158,6 +164,7 @@ final class BlastPlayer {
             pending = null;
             last = null;
             hinted = null;
+            guidePlan = null;
             hud.setMode(next == Mode.AUTO);
             hud.status(next == Mode.AUTO ? "Auto-play" : "Hints", "Looking at the board");
             removeHint();
@@ -308,7 +315,7 @@ final class BlastPlayer {
             }, 1000);
             return;
         }
-        boolean hideHint = hint != null && hint.getVisibility() == View.VISIBLE;
+        boolean hideHint = hint != null && hint.getVisibility() == View.VISIBLE && !useWindowShots();
         if (hideHint) hint.setVisibility(View.INVISIBLE);
         long wait = Math.max(0, lastShot + 360 - SystemClock.uptimeMillis());
         main.postDelayed(() -> capture(gen), Math.max(wait, hideHint ? 70 : 0));
@@ -335,8 +342,87 @@ final class BlastPlayer {
         }, delay);
     }
 
+    private boolean useWindowShots() {
+        return windowShots && mode == Mode.HINT && android.os.Build.VERSION.SDK_INT >= 34;
+    }
+
+    /** The game's window: the active app window. */
+    private AccessibilityWindowInfo gameWindow() {
+        try {
+            for (AccessibilityWindowInfo w : svc.getWindows())
+                if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && (w.isActive() || w.isFocused())) return w;
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Screenshot of only the game's window (Android 14+), laid onto a screen-sized picture, so the
+     * highlight we draw on top never gets in the way of reading the board.
+     */
+    @android.annotation.TargetApi(34)
+    private boolean captureWindow(int gen) {
+        AccessibilityWindowInfo win = gameWindow();
+        if (win == null) return false;
+        android.graphics.Rect at = new android.graphics.Rect();
+        win.getBoundsInScreen(at);
+        android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
+        int sw = screen.width(), sh = screen.height();
+        lastShot = SystemClock.uptimeMillis();
+        try {
+            svc.takeScreenshotOfWindow(win.getId(), work, new AccessibilityService.TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                    int[] size = new int[2];
+                    int[] own = toPixels(result, trackPixels, size);
+                    BlastVision.Reading r = null;
+                    if (own != null) {
+                        trackPixels = own;
+                        int ww = size[0], wh = size[1];
+                        if (pixels == null || pixels.length != sw * sh) pixels = new int[sw * sh];
+                        java.util.Arrays.fill(pixels, 0xFF000000);
+                        for (int y = 0; y < wh; y++) {
+                            int sy = y + at.top;
+                            if (sy < 0 || sy >= sh) continue;
+                            int x0 = Math.max(0, -at.left), x1 = Math.min(ww, sw - at.left);
+                            if (x1 > x0) System.arraycopy(own, y * ww + x0, pixels, sy * sw + at.left + x0, x1 - x0);
+                        }
+                        shotW = sw;
+                        shotH = sh;
+                        try {
+                            r = new BlastVision(pixels, sw, sh).read(Prefs.blastBox(svc, sw, sh), trayScale);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    BlastVision.Reading rr = r;
+                    main.post(() -> onReading(gen, rr));
+                }
+
+                @Override
+                public void onFailure(int errorCode) {
+                    // not allowed for this window: go back to hiding the highlight for full screenshots
+                    main.post(() -> {
+                        windowShots = false;
+                        if (gen == generation) again(gen, 200);
+                    });
+                }
+            });
+            return true;
+        } catch (Exception e) {
+            windowShots = false;
+            return false;
+        }
+    }
+
     private void capture(int gen) {
         if (gen != generation || mode == Mode.OFF) return;
+        if (useWindowShots() && captureWindow(gen)) return;
+        if (hint != null && hint.getVisibility() == View.VISIBLE) {
+            // full screenshots would include the highlight: hide it for a moment
+            hint.setVisibility(View.INVISIBLE);
+            main.postDelayed(() -> capture(gen), 70);
+            return;
+        }
         lastShot = SystemClock.uptimeMillis();
         try {
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, work, new AccessibilityService.TakeScreenshotCallback() {
@@ -408,7 +494,8 @@ final class BlastPlayer {
             } else {
                 hud.status(null, fails > 6 ? "Can't find the board · tap the frame button to line it up" : "Looking for the board");
             }
-            if (hint != null) hint.show(null, null);
+            // keep the highlight through a short hiccup (like your finger dragging the piece)
+            if (hint != null && (guidePlan == null || fails > 4)) hint.show(null, null);
             again(gen, fails > 10 ? 1200 : 600);
             return;
         }
@@ -432,10 +519,7 @@ final class BlastPlayer {
             pending = null;
             if (mode == Mode.OFF || gen != generation) return;
         }
-        if (mode == Mode.HINT && hinted != null && r.sameAs(hinted)) {
-            again(gen, 900);
-            return;
-        }
+        if (mode == Mode.HINT && guide(gen, r)) return;
         work.execute(() -> {
             BlastEngine.Plan plan = engine.solve(r.board, r.pieces());
             main.post(() -> onPlan(gen, r, plan));
@@ -449,19 +533,16 @@ final class BlastPlayer {
             hud.status(null, "No moves left · start a new game and I'll keep going");
             if (hint != null) hint.show(null, null);
             hinted = null;
+            guidePlan = null;
             again(gen, 1500);
             return;
         }
         hud.setState(0);
         if (mode == Mode.HINT) {
-            if (hint != null) hint.show(r, plan);
-            hinted = r;
-            int cleared = 0;
-            for (BlastEngine.Move m : plan.moves) cleared += m.cleared;
-            hud.status(null, "Place them in order 1 → " + plan.moves.size()
-                    + (cleared > 0 ? " · clears " + cleared + (cleared == 1 ? " line" : " lines") : "")
-                    + (plan.complete ? "" : " · only " + plan.moves.size() + " fit"));
-            again(gen, 900);
+            guidePlan = plan;
+            guideStep = 0;
+            showGuide(r);
+            again(gen, 600);
             return;
         }
         if (!inGame && foreground != null) {
@@ -703,6 +784,68 @@ final class BlastPlayer {
         if (t.gen != generation) return;
         pending = null;
         again(t.gen, speed()[2]);
+    }
+
+    // ------------------------------------------------------------------ the guide
+
+    /**
+     * Follow along while you place the pieces of the current plan one by one.
+     *
+     * @return true if this reading was handled (no new plan needed)
+     */
+    private boolean guide(int gen, BlastVision.Reading r) {
+        if (guidePlan == null) return false;
+        if (guideStep >= guidePlan.moves.size()) {
+            // all placed: wait for the new pieces, then plan again
+            if (r.board == guideBefore && r.pieceCount() == 0) {
+                if (hint != null) hint.show(null, null);
+                again(gen, 500);
+                return true;
+            }
+            return false;
+        }
+        BlastEngine.Move m = guidePlan.moves.get(guideStep);
+        boolean inTray = r.slots[m.slot] != null && r.slots[m.slot].piece.sameShape(m.piece);
+        if (r.board == m.after && !inTray) {
+            // placed where we said: on to the next one
+            guideStep++;
+            guideOdd = 0;
+            showGuide(r);
+            again(gen, 500);
+            return true;
+        }
+        if (r.board == guideBefore && inTray) {
+            // not placed yet: keep showing it (pieces may have moved a little)
+            guideOdd = 0;
+            showGuide(r);
+            again(gen, 600);
+            return true;
+        }
+        if (!inTray && ++guideOdd < 3) {
+            // probably still in your finger: give it a moment
+            again(gen, 600);
+            return true;
+        }
+        // something else happened (placed elsewhere, new game, ...): plan again
+        guideOdd = 0;
+        return false;
+    }
+
+    /** Highlight the current step, or clear the highlight when this plan is done. */
+    private void showGuide(BlastVision.Reading r) {
+        guideBefore = r.board;
+        hinted = r;
+        int n = guidePlan.moves.size();
+        if (guideStep >= n) {
+            if (hint != null) hint.show(null, null);
+            hud.status(null, guidePlan.complete ? "All placed · waiting for new pieces"
+                    : "No room for the last piece · start a new game and I'll keep going");
+            return;
+        }
+        BlastEngine.Move m = guidePlan.moves.get(guideStep);
+        if (hint != null) hint.show(r, m);
+        hud.status(null, "Piece " + (guideStep + 1) + " of " + n + " · drag the glowing piece to the green spot"
+                + (m.cleared > 0 ? " · clears " + m.cleared + (m.cleared == 1 ? " line" : " lines") : ""));
     }
 
     /** {hold before moving, move time, wait after dropping} in ms. */

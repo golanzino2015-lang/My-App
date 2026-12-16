@@ -73,7 +73,7 @@ final class MenuPopover {
 
         LinearLayout tiles = new LinearLayout(c);
         tiles.setOrientation(LinearLayout.HORIZONTAL);
-        View t1 = tile(hintOn ? R.drawable.ic_x : R.drawable.ic_bulb, hintOn ? "Stop" : "Hint", actions::hint);
+        View t1 = tile(hintOn ? R.drawable.ic_x : R.drawable.ic_bulb, hintOn ? "Stop" : "Guide", actions::hint);
         View t2 = tile(R.drawable.ic_maximize, "Board", actions::board);
         View t3 = tile(R.drawable.ic_sliders, "Settings", actions::settings);
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, dp(48), 1);

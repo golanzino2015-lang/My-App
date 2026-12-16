@@ -61,9 +61,9 @@ public class BubbleService extends AccessibilityService {
 
             @Override
             public void onLongPress() {
-                // hold the orb: start auto-play right away
+                // hold the orb: start the step-by-step guide right away
                 closeMenu();
-                startBlast(blastMode() == BlastPlayer.Mode.OFF ? BlastPlayer.Mode.AUTO : BlastPlayer.Mode.OFF);
+                startBlast(blastMode() == BlastPlayer.Mode.OFF ? BlastPlayer.Mode.HINT : BlastPlayer.Mode.OFF);
             }
 
             @Override

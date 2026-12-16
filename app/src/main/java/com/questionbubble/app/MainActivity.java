@@ -102,12 +102,12 @@ public class MainActivity extends Activity {
             greyed.setOnClickListener(v -> Sheets.restricted(this));
             hero.addView(greyed, Theme.lp(Theme.MATCH, Theme.WRAP));
         } else {
-            PillButton play = new PillButton(this, "Play Block Blast for me", PillButton.Kind.PRIMARY, R.drawable.ic_bot, false);
-            play.setOnClickListener(v -> start(BlastPlayer.Mode.AUTO));
-            hero.addView(play, Theme.lp(Theme.MATCH, Theme.WRAP, dp(18)));
-            PillButton hints = new PillButton(this, "Show me the best moves", PillButton.Kind.SECONDARY, R.drawable.ic_bulb, true);
+            PillButton hints = new PillButton(this, "Show me where to place each piece", PillButton.Kind.PRIMARY, R.drawable.ic_bulb, false);
             hints.setOnClickListener(v -> start(BlastPlayer.Mode.HINT));
-            hero.addView(hints, Theme.lp(Theme.MATCH, Theme.WRAP, dp(8)));
+            hero.addView(hints, Theme.lp(Theme.MATCH, Theme.WRAP, dp(18)));
+            PillButton play = new PillButton(this, "Play it for me", PillButton.Kind.SECONDARY, R.drawable.ic_bot, true);
+            play.setOnClickListener(v -> start(BlastPlayer.Mode.AUTO));
+            hero.addView(play, Theme.lp(Theme.MATCH, Theme.WRAP, dp(8)));
         }
         add(hero, 20, step++);
 
@@ -123,7 +123,7 @@ public class MainActivity extends Activity {
         speed.setListener(i -> Prefs.setBlastSpeed(this, i));
         Rows.add(blast, Rows.row(this, R.drawable.ic_replay, "Speed", null, speed, null));
         Rows.add(blast, Rows.row(this, R.drawable.ic_trash, "Reset board setup",
-                "Forget the lined-up board and learned aim", Rows.value(this, null), () -> {
+                "Forget the lined-up board", Rows.value(this, null), () -> {
                     Prefs.resetBlast(this);
                     Snack.show(this, "Board setup reset", R.drawable.ic_check);
                 }));
@@ -133,8 +133,8 @@ public class MainActivity extends Activity {
         add(Rows.section(this, "How it works"), 30, step++);
         LinearLayout how = Rows.group(this);
         Rows.add(how, Rows.row(this, R.drawable.ic_circle_dot, "Tap the bubble",
-                "Auto-play, Hint, line up the board", null, null));
-        Rows.add(how, Rows.row(this, R.drawable.ic_hand, "Hold the bubble", "Start auto-play right away", null, null));
+                "Guide, Auto-play, line up the board", null, null));
+        Rows.add(how, Rows.row(this, R.drawable.ic_hand, "Hold the bubble", "Start the guide: it lights up each piece and where it goes", null, null));
         Rows.add(how, Rows.row(this, R.drawable.ic_maximize, "Can't find the board?",
                 "In the game, tap the bubble → Board and drag the frame onto it", null, null));
         Rows.add(how, Rows.row(this, R.drawable.ic_x, "Stop any time", "Tap ✕ on the pill at the top", null, null));
