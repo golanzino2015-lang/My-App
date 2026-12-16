@@ -74,6 +74,8 @@ final class BlastPlayer {
     private boolean windowShots = true; // screenshot only the game's window, so our highlight isn't in it
     private int fails, notPlaced, moves, lines;
     private float trayScale;
+    private boolean scaleSure;          // trayScale was measured from a real placement
+    private BlastVision.Reading prevStable;
     private Pending pending;
     private boolean singleStroke;
     private long waitingSince;
@@ -115,7 +117,10 @@ final class BlastPlayer {
             moves = 0;
             lines = 0;
         }
-        trayScale = Prefs.blastTrayScale(svc);
+        // only trust a tray size that was measured from a real placement (old guesses could be wrong)
+        scaleSure = Prefs.blastTraySure(svc);
+        trayScale = scaleSure ? Prefs.blastTrayScale(svc) : 0;
+        prevStable = null;
         hud.showPlaying(m == Mode.AUTO, hudActions);
         hud.status(null, "Looking at the board");
         BubbleService bs = BubbleService.instance;
@@ -138,7 +143,7 @@ final class BlastPlayer {
         pending = null;
         removeHint();
         hud.hide();
-        if (trayScale > 0) Prefs.setBlastTrayScale(svc, trayScale);
+
         onStopped.run();
     }
 
@@ -374,7 +379,7 @@ final class BlastPlayer {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult result) {
                     int[] size = new int[2];
-                    int[] own = toPixels(result, trackPixels, size);
+                    int[] own = toPixels(result, trackPixels, size, at.width(), at.height());
                     BlastVision.Reading r = null;
                     if (own != null) {
                         trackPixels = own;
@@ -390,7 +395,7 @@ final class BlastPlayer {
                         shotW = sw;
                         shotH = sh;
                         try {
-                            r = new BlastVision(pixels, sw, sh).read(Prefs.blastBox(svc, sw, sh), trayScale);
+                            r = new BlastVision(pixels, sw, sh).read(Prefs.blastBox(svc, sw, sh), trayScale, scaleSure);
                         } catch (Exception ignored) {
                         }
                     }
@@ -430,13 +435,14 @@ final class BlastPlayer {
                 public void onSuccess(AccessibilityService.ScreenshotResult result) {
                     BlastVision.Reading r = null;
                     int[] size = new int[2];
-                    int[] px = toPixels(result, pixels, size);
+                    android.graphics.Rect scr = wm.getMaximumWindowMetrics().getBounds();
+                    int[] px = toPixels(result, pixels, size, scr.width(), scr.height());
                     if (px != null) {
                         pixels = px;
                         shotW = size[0];
                         shotH = size[1];
                         try {
-                            r = new BlastVision(px, size[0], size[1]).read(Prefs.blastBox(svc, size[0], size[1]), trayScale);
+                            r = new BlastVision(px, size[0], size[1]).read(Prefs.blastBox(svc, size[0], size[1]), trayScale, scaleSure);
                         } catch (Exception ignored) {
                         }
                     }
@@ -458,14 +464,23 @@ final class BlastPlayer {
         }
     }
 
-    /** Copies a screenshot into an ARGB pixel array (reusing buf when it fits); size gets {w, h}. */
-    private static int[] toPixels(AccessibilityService.ScreenshotResult result, int[] buf, int[] size) {
+    /**
+     * Copies a screenshot into an ARGB pixel array (reusing buf when it fits); size gets {w, h}.
+     * If the picture isn't tw x th (some phones shoot games at a lower resolution), it's stretched
+     * to that size first, so every position in it is a real screen position.
+     */
+    private static int[] toPixels(AccessibilityService.ScreenshotResult result, int[] buf, int[] size, int tw, int th) {
         HardwareBuffer hb = result.getHardwareBuffer();
         try {
             Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
             Bitmap soft = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
             if (hw != null) hw.recycle();
             if (soft == null) return null;
+            if (tw > 0 && th > 0 && (soft.getWidth() != tw || soft.getHeight() != th)) {
+                Bitmap scaled = Bitmap.createScaledBitmap(soft, tw, th, true);
+                if (scaled != soft) soft.recycle();
+                soft = scaled;
+            }
             int w = soft.getWidth(), h = soft.getHeight();
             if (buf == null || buf.length != w * h) buf = new int[w * h];
             soft.getPixels(buf, 0, w, 0, 0, w, h);
@@ -501,7 +516,7 @@ final class BlastPlayer {
         }
         fails = 0;
         waitingSince = 0;
-        if (r.trayScale > 0 && r.pieceCount() >= 2) trayScale = r.trayScale;
+        if (!scaleSure && r.trayScale > 0 && r.pieceCount() >= 2) trayScale = r.trayScale;
         // remember which app the board is in
         if (foreground != null && Prefs.blastPackage(svc).isEmpty()) {
             Prefs.setBlastPackage(svc, foreground);
@@ -514,6 +529,24 @@ final class BlastPlayer {
             again(gen, 0);
             return;
         }
+        // a piece was placed: measure the real tray block size from it
+        if (prevStable != null && prevStable.board != r.board) {
+            float sc = BlastVision.learnTrayScale(prevStable, r);
+            if (sc > 0) {
+                boolean changed = !scaleSure || Math.abs(sc - trayScale) > sc * 0.03f;
+                trayScale = sc;
+                scaleSure = true;
+                Prefs.setBlastTrayScale(svc, sc);
+                if (changed) {
+                    // read the tray again with the measured size
+                    prevStable = null;
+                    last = null;
+                    again(gen, 0);
+                    return;
+                }
+            }
+        }
+        prevStable = r;
         if (pending != null) {
             learn(pending, r);
             pending = null;
@@ -692,7 +725,7 @@ final class BlastPlayer {
                     @Override
                     public void onSuccess(AccessibilityService.ScreenshotResult result) {
                         int[] size = new int[2];
-                        int[] cur = toPixels(result, trackPixels, size);
+                        int[] cur = toPixels(result, trackPixels, size, t.w, t.h);
                         float[] seen = null;
                         boolean failed = cur == null || size[0] != t.w || size[1] != t.h;
                         if (!failed) {
@@ -1066,6 +1099,7 @@ final class BlastPlayer {
             public void reset() {
                 Prefs.resetBlast(svc);
                 trayScale = 0;
+                scaleSure = false;
                 removeSetup(null);
             }
         });

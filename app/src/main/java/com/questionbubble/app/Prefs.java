@@ -111,7 +111,12 @@ final class Prefs {
     }
 
     static void setBlastTrayScale(Context c, float s) {
-        sp(c).edit().putFloat("blast_tray_scale", s).apply();
+        sp(c).edit().putFloat("blast_tray_scale", s).putBoolean("blast_tray_sure", true).apply();
+    }
+
+    /** Was the tray scale measured from a real placement (not just guessed)? */
+    static boolean blastTraySure(Context c) {
+        return sp(c).getBoolean("blast_tray_sure", false);
     }
 
     /** The app where a board was last read (Block Blast's package on this phone). */
@@ -126,7 +131,7 @@ final class Prefs {
     /** Learned aim corrections in rows: {dx, then dy for piece height 1..5}. Never null. */
     /** Forget everything learned about the game's screen. */
     static void resetBlast(Context c) {
-        sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_offsets").remove("blast_aim").remove("blast_aim2").apply();
+        sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_tray_sure").remove("blast_offsets").remove("blast_aim").remove("blast_aim2").apply();
     }
 
     private Prefs() {}

@@ -389,6 +389,11 @@ public final class BlastVision {
      * @param trayScale  remembered tray block size / board cell size, or 0 if not known yet
      */
     public Reading read(int[] box, float trayScale) {
+        return read(box, trayScale, false);
+    }
+
+    /** @param sure the tray scale was learned from a real placement: stick to it */
+    public Reading read(int[] box, float trayScale, boolean sure) {
         Reading out = new Reading();
         Grid g;
         if (box != null) {
@@ -402,7 +407,7 @@ public final class BlastVision {
         }
         out.grid = g;
         readCells(out);
-        readTray(out, trayScale);
+        readTray(out, trayScale, sure);
         if (out.pieceCount() == 0 && out.problem == null) out.problem = "No pieces in the tray";
         return out;
     }
@@ -547,7 +552,7 @@ public final class BlastVision {
         }
     }
 
-    private void readTray(Reading out, float knownScale) {
+    private void readTray(Reading out, float knownScale, boolean sure) {
         Grid g = out.grid;
         float cell = g.cell;
         int top = Math.round(g.bottom() + cell * 0.25f);
@@ -653,7 +658,7 @@ public final class BlastVision {
 
         // the size of one tray block, shared by every piece: try each size that makes the boxes
         // whole numbers of blocks, and keep the one where the pieces read as real shapes
-        List<Double> cands = scaleCandidates(perSlot, cell, step);
+        List<Double> cands = sure ? new ArrayList<>() : scaleCandidates(perSlot, cell, step);
         if (knownScale > 0) cands.add(0, (double) knownScale);
         if (cands.isEmpty()) cands.add(0.55);
         double bestErr = Double.MAX_VALUE;
@@ -693,6 +698,73 @@ public final class BlastVision {
         }
         out.trayScale = bestScale;
         for (int s = 0; s < 3; s++) if (best[s] != null && best[s].piece != null) out.slots[s] = best[s];
+    }
+
+    /**
+     * Learns the tray block size from a piece that was really placed. The board is read reliably at
+     * full size, so the cells a placement added show the piece's true shape. Dividing the tray
+     * picture's size by that shape's size in blocks gives the exact tray block size, with no guessing.
+     *
+     * @param before the reading just before the piece was placed
+     * @param after  the reading just after
+     * @return tray block size / board cell size, or 0 if this change doesn't tell us for sure
+     */
+    static float learnTrayScale(Reading before, Reading after) {
+        if (before == null || after == null || before.grid == null) return 0;
+        long b0 = before.board, b1 = after.board;
+        if (b0 == b1) return 0;
+        float cell = before.grid.cell;
+        // what shapes could have made this change? {w, h} of each
+        List<int[]> shapes = new ArrayList<>();
+        long gained = b1 & ~b0, lost = b0 & ~b1;
+        if (lost == 0) {
+            // no lines cleared: the new cells are the piece itself
+            int minR = 8, minC = 8, maxR = -1, maxC = -1;
+            for (int i = 0; i < 64; i++)
+                if ((gained >>> i & 1L) != 0) {
+                    minR = Math.min(minR, i / 8);
+                    maxR = Math.max(maxR, i / 8);
+                    minC = Math.min(minC, i % 8);
+                    maxC = Math.max(maxC, i % 8);
+                }
+            if (maxR - minR > 4 || maxC - minC > 4) return 0;
+            shapes.add(new int[]{maxC - minC + 1, maxR - minR + 1});
+        } else {
+            // lines were cleared: find which known pieces, placed where, give exactly this board
+            for (BlastEngine.Piece p : BlastEngine.CATALOG) {
+                for (long spot : p.spots) {
+                    if ((b0 & spot) != 0 || BlastEngine.place(b0, spot, null) != b1) continue;
+                    boolean dup = false;
+                    for (int[] d : shapes) dup |= d[0] == p.w && d[1] == p.h;
+                    if (!dup) shapes.add(new int[]{p.w, p.h});
+                    break;
+                }
+            }
+        }
+        if (shapes.isEmpty()) return 0;
+        // which tray piece was it? prefer the slots that just emptied
+        List<Integer> slots = new ArrayList<>();
+        for (int i = 0; i < 3; i++) if (before.slots[i] != null && after.slots[i] == null) slots.add(i);
+        if (slots.size() > 1) return 0; // more than one piece placed between looks: can't tell
+        if (slots.isEmpty()) for (int i = 0; i < 3; i++) if (before.slots[i] != null) slots.add(i);
+        float lo = Float.MAX_VALUE, hi = 0, sum = 0;
+        int n = 0;
+        for (int i : slots) {
+            Slot sl = before.slots[i];
+            for (int[] d : shapes) {
+                float sx = (sl.right - sl.left) / (d[0] * cell), sy = (sl.bottom - sl.top) / (d[1] * cell);
+                if (Math.abs(sx - sy) > Math.max(sx, sy) * 0.15f) continue;
+                float sc = (sx + sy) / 2;
+                if (sc < 0.3f || sc > 1.1f) continue;
+                lo = Math.min(lo, sc);
+                hi = Math.max(hi, sc);
+                sum += sc;
+                n++;
+            }
+        }
+        // only when every way of explaining it agrees
+        if (n == 0 || hi - lo > lo * 0.06f) return 0;
+        return sum / n;
     }
 
     /** Block sizes (as a fraction of a board cell) that turn some piece's box into whole blocks. */

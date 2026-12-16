@@ -36,6 +36,10 @@ Requires Android 11 or newer.
   goes lights up in green, with an arrow between them. As soon as you place it, the next piece
   lights up. On Android 14 and up it screenshots only the game's window, so the highlight stays
   on steadily; on older phones it blinks off for a moment each time it looks.
+- **Piece sizes measure themselves.** Tray pieces are drawn smaller than board blocks. Each time a
+  piece is placed, the app compares the shape that appeared on the board with the tray picture and
+  measures the exact tray block size from it, then reads every tray piece with that size from then
+  on. *Reset board setup* forgets it.
 - **If it can't find the board**: in the game, tap the bubble → **Board**, drag the frame onto
   the board and save. It's remembered for your screen size. *Reset board setup* in the app forgets it.
 - When a game ends it waits. Press *Play again* in the game and it carries on.

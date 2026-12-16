@@ -30,6 +30,7 @@ final class BlastHintView extends View {
 
     private BlastVision.Reading reading;
     private BlastEngine.Move move;
+    private final int[] onScreen = new int[2];
 
     BlastHintView(Context c) {
         super(c);
@@ -55,6 +56,9 @@ final class BlastHintView extends View {
         if (reading == null || reading.grid == null || m == null) return;
         BlastVision.Grid g = reading.grid;
         float cell = g.cell;
+        // positions are screen pixels: undo wherever this layer actually starts on screen
+        getLocationOnScreen(onScreen);
+        canvas.translate(-onScreen[0], -onScreen[1]);
         // gentle pulse so it's easy to spot
         float t = (SystemClock.uptimeMillis() % 1200) / 1200f;
         float pulse = 0.5f + 0.5f * (float) Math.sin(t * Math.PI * 2);
