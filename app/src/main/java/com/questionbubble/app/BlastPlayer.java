@@ -616,7 +616,8 @@ final class BlastPlayer {
         }
         hud.status(null, "Move " + (moves + 1) + (lines > 0 ? " · " + lines + (lines == 1 ? " line" : " lines") + " cleared" : "")
                 + (plan.complete ? "" : " · last pieces that fit"));
-        drag(s.centerX(), s.centerY(), to[0], to[1], sp[0], sp[1], ok -> {
+        float[] grab = grabPoint(s, m.piece);
+        drag(grab[0], grab[1], to[0], to[1], sp[0], sp[1], ok -> {
             if (gen != generation) return;
             if (!ok) pending = null;
             again(gen, sp[2]);
@@ -635,6 +636,8 @@ final class BlastPlayer {
         int w, h, skipAbove;
         long board;
         float targetRow, targetCol; // the piece's centre of mass when it's right, in board cells
+        float massRow, massCol;     // centre of mass inside the piece's own box
+        float lift = Float.NaN, side; // seen: how far the piece's middle is above / beside the finger, in cells
         float x, y;                 // where the finger is
         GestureDescription.StrokeDescription stroke;
         boolean shotWaiting, shotReady, shotFailed;
@@ -667,15 +670,18 @@ final class BlastPlayer {
                 sc += b % 8 + 0.5f;
                 n++;
             }
-        t.targetRow = m.row + (n > 0 ? sr / n : m.piece.h / 2f);
-        t.targetCol = m.col + (n > 0 ? sc / n : m.piece.w / 2f);
+        t.massRow = n > 0 ? sr / n : m.piece.h / 2f;
+        t.massCol = n > 0 ? sc / n : m.piece.w / 2f;
+        t.targetRow = m.row + t.massRow;
+        t.targetCol = m.col + t.massCol;
         hud.status(null, "Move " + (moves + 1) + " · lining it up");
         int[] sp = speed();
+        float[] grab = grabPoint(s, m.piece);
         Path a = new Path();
-        a.moveTo(s.centerX(), s.centerY());
-        a.lineTo(s.centerX(), s.centerY() + 2);
-        t.x = s.centerX();
-        t.y = s.centerY() + 2;
+        a.moveTo(grab[0], grab[1]);
+        a.lineTo(grab[0], grab[1] + 2);
+        t.x = grab[0];
+        t.y = grab[1] + 2;
         t.stroke = new GestureDescription.StrokeDescription(a, 0, sp[0], true);
         dispatch(t.stroke, ok -> {
             if (!ok) {
@@ -690,6 +696,27 @@ final class BlastPlayer {
                 else cancelled(t);
             });
         });
+    }
+
+    /**
+     * Where to press on a tray piece: the middle of the block nearest the middle of its box (the
+     * middle of an L's box is empty space).
+     */
+    static float[] grabPoint(BlastVision.Slot s, BlastEngine.Piece p) {
+        float bw = (s.right - s.left) / (float) p.w, bh = (s.bottom - s.top) / (float) p.h;
+        float cx = s.centerX(), cy = s.centerY(), bx = cx, by = cy, best = Float.MAX_VALUE;
+        for (int r = 0; r < p.h; r++)
+            for (int c = 0; c < p.w; c++) {
+                if (!p.filled(r, c)) continue;
+                float x = s.left + (c + 0.5f) * bw, y = s.top + (r + 0.5f) * bh;
+                float d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                if (d < best) {
+                    best = d;
+                    bx = x;
+                    by = y;
+                }
+            }
+        return new float[]{bx, by};
     }
 
     /** Slide the held finger to (nx, ny). */
@@ -745,7 +772,9 @@ final class BlastPlayer {
                         boolean failed = cur == null || size[0] != t.w || size[1] != t.h;
                         if (!failed) {
                             trackPixels = cur;
-                            seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove, t.move.piece.mask);
+                            float[] exp = expected(t);
+                            seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove,
+                                    t.move.piece.mask, exp[0], exp[1]);
                         }
                         float[] s2 = seen;
                         main.post(() -> shot(t, s2, failed));
@@ -760,6 +789,20 @@ final class BlastPlayer {
                 shot(t, null, true);
             }
         }, wait);
+    }
+
+    /**
+     * Where the held piece's centre of mass should be on screen right now, in board cells: above the
+     * finger by the normal lift at first, then by however far it was actually seen above it.
+     */
+    private float[] expected(Track t) {
+        BlastVision.Grid g = t.g;
+        float fingerRow = (t.y - g.y0) / g.cell, fingerCol = (t.x - g.x0) / g.cell;
+        BlastEngine.Piece p = t.move.piece;
+        float lift = Float.isNaN(t.lift) ? liftRows(t.move.row + (p.h - 1) / 2f) : t.lift;
+        float side = Float.isNaN(t.lift) ? 0 : t.side;
+        // finger sits under the box's middle: box top = finger - lift - h/2
+        return new float[]{fingerRow - lift - p.h / 2f + t.massRow, fingerCol - side - p.w / 2f + t.massCol};
     }
 
     private void shot(Track t, float[] seen, boolean failed) {
@@ -791,6 +834,10 @@ final class BlastPlayer {
             return;
         }
         t.missing = 0;
+        // remember how the piece sits relative to the finger, to know where to look next time
+        BlastEngine.Piece p = t.move.piece;
+        t.lift = (t.y - t.g.y0) / cell - (t.seen[0] - t.massRow + p.h / 2f);
+        t.side = (t.x - t.g.x0) / cell - (t.seen[1] - t.massCol + p.w / 2f);
         float er = t.seen[0] - t.targetRow, ec = t.seen[1] - t.targetCol;
         t.steps++;
         if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED) {

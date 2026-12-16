@@ -70,4 +70,20 @@ public class BlastHeldTest {
         fill(cur, 300, 20, 480, 100, 0xFFFFFFFF); // our pill changed
         assertNull(BlastVision.findHeld(ref, cur, W, H, G, 0, from, 140, L_MASK));
     }
+
+    @Test
+    public void looksNearTheFingerNotAtOtherThingsThatMove() {
+        int[] ref = screen(0);
+        int[] cur = ref.clone();
+        int[][] dot = {{0, 0}};
+        piece(cur, dot, 5.2f, 2.3f, 0xFFE84B4B);
+        // something big changing elsewhere (an animated ad, a video)
+        fill(cur, 60, G.cy(9.5f), 900, 300, 0xFFFFFFFF);
+        float[] seen = BlastVision.findHeld(ref, cur, W, H, G, 0, null, 0, 1L, 5.5f, 2.5f);
+        assertNotNull(seen);
+        assertEquals(5.7f, seen[0], 0.15f);
+        assertEquals(2.8f, seen[1], 0.15f);
+        // looking somewhere with nothing like the piece finds nothing, rather than a wrong thing
+        assertNull(BlastVision.findHeld(ref, cur, W, H, G, 0, null, 0, 1L, 1f, 6f));
+    }
 }

@@ -161,14 +161,26 @@ public final class BlastVision {
      * couldn't look at don't pull the answer off.
      *
      * @param shape the held piece's cells (bit row * 8 + col), or 0 to skip the shape fit
+     * @param expRow where we expect the piece's middle to be (from the finger), in board cells, or
+     *               NaN: then the patch nearest to it is taken, not the biggest one, so moving things
+     *               elsewhere (ads, a video, the score) can't be mistaken for the piece
      * @return {row, column of the piece's centre of mass, how many cells it covers}, in board cells
      *         from the board's top-left corner (row 0.5 = the middle of the top row), or null if it
      *         can't be seen.
      */
     static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape) {
+        return findHeld(ref, cur, w, h, g, refBoard, from, skipAbove, shape, Float.NaN, Float.NaN);
+    }
+
+    /** How far (in cells) from where we expect it a patch may be and still count as the piece. */
+    static final float HELD_RADIUS = 3.5f;
+
+    static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape,
+                            float expRow, float expCol) {
         float c = g.cell;
         if (c < 4) return null;
-        final int r0 = -7, r1 = 15, c0 = -4, c1 = 12, rows = r1 - r0, cols = c1 - c0, sub = HELD_SUB;
+        // the board plus a margin: far enough for a piece being lined up, not down into the ads
+        final int r0 = -4, r1 = 12, c0 = -2, c1 = 10, rows = r1 - r0, cols = c1 - c0, sub = HELD_SUB;
         final int sw = cols * sub;
         // per point: 0 = can't look here, 1 = unchanged, 2 = changed
         byte[] pt = new byte[rows * sub * sw];
@@ -199,17 +211,20 @@ public final class BlastVision {
         int[] label = new int[rows * cols];
         int[] stack = new int[rows * cols];
         int best = 0, next = 0;
-        float bestMass = 0;
+        float bestMass = 0, bestDist = Float.MAX_VALUE;
+        boolean near = !Float.isNaN(expRow) && !Float.isNaN(expCol);
         for (int start = 0; start < cov.length; start++) {
             if (cov[start] == 0 || label[start] != 0) continue;
             int id = ++next, top = 0;
-            float mass = 0;
+            float mass = 0, mr0 = 0, mc0 = 0;
             stack[top++] = start;
             label[start] = id;
             while (top > 0) {
                 int k = stack[--top];
                 mass += cov[k];
                 int kr = k / cols, kc = k % cols;
+                mr0 += cov[k] * (kr + r0 + 0.5f);
+                mc0 += cov[k] * (kc + c0 + 0.5f);
                 for (int dr = -1; dr <= 1; dr++)
                     for (int dc = -1; dc <= 1; dc++) {
                         int nr = kr + dr, nc = kc + dc;
@@ -220,12 +235,20 @@ public final class BlastVision {
                         stack[top++] = q;
                     }
             }
-            if (mass > bestMass) {
+            if (near) {
+                if (mass < 0.6f) continue;
+                float d = (float) Math.hypot(mr0 / mass - expRow, mc0 / mass - expCol);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestMass = mass;
+                    best = id;
+                }
+            } else if (mass > bestMass) {
                 bestMass = mass;
                 best = id;
             }
         }
-        if (best == 0 || bestMass < 0.6f) return null;
+        if (best == 0 || bestMass < 0.6f || (near && bestDist > HELD_RADIUS)) return null;
         // centre of the changed points in that patch
         double sr = 0, sc = 0;
         int cnt = 0;
@@ -294,8 +317,13 @@ public final class BlastVision {
             bestR = (float) (sumR / ties);
             bestC = (float) (sumC / ties);
         }
+        // does it really look like this piece? (the landing shadow next to it adds some mismatch)
+        if (bestErr > pn * sub * sub * HELD_MAX_MISMATCH) return null;
         return new float[]{bestR + mr, bestC + mc, bestMass};
     }
+
+    /** Most points that may disagree with the piece's shape, as a share of the piece's own area. */
+    static final float HELD_MAX_MISMATCH = 1.0f;
 
     /** Points checked per cell side when looking for the held piece. */
     static final int HELD_SUB = 10;
