@@ -7,6 +7,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to publish the APK as a release (direct download link)
     steps:
       - uses: actions/checkout@v4
 
@@ -24,6 +26,19 @@ jobs:
         with:
           name: QuestionBubble-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      # Direct download, no GitHub login needed:
+      # https://github.com/<owner>/<repo>/releases/download/block-blast/My-App-BlockBlast.apk
+      - name: Publish APK to the block-blast release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk My-App-BlockBlast.apk
+          gh release view block-blast >/dev/null 2>&1 || gh release create block-blast \
+            --title "My App with Block Blast auto-play" \
+            --notes "Latest build of My App with Block Blast auto-play and hints. Install, then turn My App off and on in Accessibility settings." \
+            --target "${{ github.sha }}"
+          gh release upload block-blast My-App-BlockBlast.apk --clobber
 
       - name: Unit tests (Block Blast engine and screen reader)
         run: ./gradlew testDebugUnitTest --no-daemon
