@@ -166,6 +166,16 @@ final class FloatingBubble {
     void setHidden(boolean hidden) {
         if (orb == null) return;
         orb.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+        // a hidden orb must not catch touches meant for the app underneath (e.g. auto-play drags)
+        int flags = hidden ? lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                : lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        if (flags != lp.flags) {
+            lp.flags = flags;
+            try {
+                if (orb.isAttachedToWindow()) wm.updateViewLayout(orb, lp);
+            } catch (Exception ignored) {
+            }
+        }
         if (!hidden) {
             orb.setAlpha(0f);
             orb.animate().alpha(1f).setDuration(260).start();

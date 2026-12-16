@@ -36,6 +36,9 @@ final class MenuPopover {
         void attachScreen();
         void attachPhoto();
         void needKey();
+        void blastAuto();
+        void blastHint();
+        void blastSetup();
     }
 
     private final Context c;
@@ -126,6 +129,31 @@ final class MenuPopover {
         stagger.add(t1);
         stagger.add(t2);
         stagger.add(t3);
+        // Block Blast: auto-play, hints, line up the board
+        TextView blastLabel = Theme.text(c, "BLOCK BLAST", Theme.Type.OVERLINE);
+        blastLabel.setPadding(dp(4), 0, 0, 0);
+        tools.addView(blastLabel, Theme.lp(Theme.WRAP, Theme.WRAP, dp(12)));
+        LinearLayout blast = new LinearLayout(c);
+        blast.setOrientation(LinearLayout.HORIZONTAL);
+        BlastPlayer.Mode bm = BlastPlayer.current;
+        View b1 = tile(bm == BlastPlayer.Mode.AUTO ? R.drawable.ic_x : R.drawable.ic_bot,
+                bm == BlastPlayer.Mode.AUTO ? "Stop" : "Auto-play", actions::blastAuto);
+        View b2 = tile(bm == BlastPlayer.Mode.HINT ? R.drawable.ic_x : R.drawable.ic_bulb,
+                bm == BlastPlayer.Mode.HINT ? "Stop" : "Hint", actions::blastHint);
+        View b3 = tile(R.drawable.ic_maximize, "Board", actions::blastSetup);
+        LinearLayout.LayoutParams ba = new LinearLayout.LayoutParams(0, dp(48), 1.25f);
+        LinearLayout.LayoutParams bb = new LinearLayout.LayoutParams(0, dp(48), 1);
+        LinearLayout.LayoutParams bc = new LinearLayout.LayoutParams(0, dp(48), 1);
+        bb.leftMargin = dp(6);
+        bc.leftMargin = dp(6);
+        blast.addView(b1, ba);
+        blast.addView(b2, bb);
+        blast.addView(b3, bc);
+        tools.addView(blast, Theme.lp(Theme.MATCH, Theme.WRAP, dp(6)));
+        stagger.add(blastLabel);
+        stagger.add(b1);
+        stagger.add(b2);
+        stagger.add(b3);
         if (last != null) {
             View lastRow = lastAnswer(last, actions);
             tools.addView(lastRow, Theme.lp(Theme.MATCH, Theme.WRAP, dp(6)));

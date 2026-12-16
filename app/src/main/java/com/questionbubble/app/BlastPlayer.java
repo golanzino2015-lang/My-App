@@ -1,0 +1,769 @@
+package com.questionbubble.app;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.hardware.HardwareBuffer;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Plays Block Blast, or shows hints, from outside the game: it takes a screenshot, reads the board
+ * and tray (BlastVision), asks our engine for the best plan (BlastEngine), and drags the first
+ * piece into place with an accessibility gesture, like a finger would. Then it looks again.
+ *
+ * Aiming: when you pick up a piece, the game draws it above your finger. How far above isn't known
+ * in advance, so after every move we check where the piece actually landed and correct the aim
+ * (separately for each piece height, since tall pieces sit higher). It only ever drags while
+ * Block Blast is the app on screen.
+ */
+final class BlastPlayer {
+
+    enum Mode { OFF, AUTO, HINT }
+
+    /** For the bubble menu: is auto-play or hinting running? */
+    static volatile Mode current = Mode.OFF;
+
+    /** Package names Block Blast is known by; any app whose name contains "Block Blast" also counts. */
+    private static final String[] KNOWN_PACKAGES = {"com.block.juggle"};
+    private static final String GAME_LABEL = "block blast";
+
+    private final AccessibilityService svc;
+    private final WindowManager wm;
+    private final Runnable onStopped;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+    private final BlastEngine engine = new BlastEngine();
+    private final BlastHud hud;
+    private BlastHintView hint;
+    private BlastSetupView setup;
+    private Bitmap setupShot;
+
+    private Mode mode = Mode.OFF;
+    private int generation;
+    private String foreground;
+    private boolean inGame = true;
+    private long lastShot;
+    private int[] pixels;
+    private BlastVision.Reading last, hinted;
+    private int fails, notPlaced, moves, lines;
+    private float trayScale;
+    private float[] offsets; // dx, dy[1..5], seen[1..5]
+    private float baseDy;
+    private Pending pending;
+    private boolean singleStroke;
+    private long waitingSince;
+
+    private static final class Pending {
+        long board;
+        BlastEngine.Move move;
+    }
+
+    BlastPlayer(AccessibilityService svc, WindowManager wm, Runnable onStopped) {
+        this.svc = svc;
+        this.wm = wm;
+        this.onStopped = onStopped;
+        this.hud = new BlastHud(svc, wm);
+    }
+
+    Mode mode() {
+        return mode;
+    }
+
+    // ------------------------------------------------------------------ start / stop
+
+    void start(Mode m) {
+        if (m == Mode.OFF) {
+            stop(null);
+            return;
+        }
+        boolean wasOff = mode == Mode.OFF;
+        mode = m;
+        current = m;
+        generation++;
+        last = null;
+        hinted = null;
+        pending = null;
+        fails = 0;
+        notPlaced = 0;
+        if (wasOff) {
+            moves = 0;
+            lines = 0;
+        }
+        trayScale = Prefs.blastTrayScale(svc);
+        offsets = Prefs.blastOffsets(svc);
+        if (offsets == null) offsets = defaultOffsets();
+        hud.showPlaying(m == Mode.AUTO, hudActions);
+        hud.status(null, "Looking at the board");
+        BubbleService bs = BubbleService.instance;
+        if (bs != null) bs.setBubbleHidden(true);
+        removeHint();
+        if (m == Mode.HINT) addHint();
+        // not in the game? open it first
+        if (foreground != null && !inGame) {
+            if (launchGame()) hud.status(null, "Opening Block Blast");
+            else hud.status(null, "Open Block Blast to start");
+        }
+        again(generation, 400);
+    }
+
+    void stop(String why) {
+        if (mode == Mode.OFF) return;
+        mode = Mode.OFF;
+        current = Mode.OFF;
+        generation++;
+        pending = null;
+        removeHint();
+        hud.hide();
+        if (offsets != null) Prefs.setBlastOffsets(svc, offsets);
+        if (trayScale > 0) Prefs.setBlastTrayScale(svc, trayScale);
+        onStopped.run();
+    }
+
+    void destroy() {
+        stop(null);
+        removeSetup(null);
+        hud.hideNow();
+        work.shutdownNow();
+    }
+
+    private final BlastHud.Actions hudActions = new BlastHud.Actions() {
+        @Override
+        public void stop() {
+            BlastPlayer.this.stop(null);
+        }
+
+        @Override
+        public void switchMode() {
+            Mode next = mode == Mode.AUTO ? Mode.HINT : Mode.AUTO;
+            mode = next;
+            current = next;
+            generation++;
+            pending = null;
+            last = null;
+            hinted = null;
+            hud.setMode(next == Mode.AUTO);
+            hud.status(next == Mode.AUTO ? "Auto-play" : "Hints", "Looking at the board");
+            removeHint();
+            if (next == Mode.HINT) addHint();
+            again(generation, 200);
+        }
+
+        @Override
+        public void setup() {
+            openSetup();
+        }
+    };
+
+    // ------------------------------------------------------------------ which app is on screen
+
+    /** Called by the service whenever another window comes to the front. */
+    void onForeground(String pkg) {
+        if (pkg == null || pkg.equals(svc.getPackageName()) || pkg.equals("com.android.systemui")) return;
+        boolean wasIn = foreground != null && inGame;
+        foreground = pkg;
+        inGame = isGame(pkg);
+        if (mode != Mode.OFF) {
+            if (!inGame) {
+                hud.setState(1);
+                hud.status(null, "Paused · go back to Block Blast to continue");
+                if (hint != null) hint.setVisibility(View.INVISIBLE);
+            }
+            return;
+        }
+        if (inGame && !wasIn) {
+            // the game just opened
+            if (Prefs.blastAutoStart(svc)) main.postDelayed(() -> {
+                if (mode == Mode.OFF && inGame) start(Mode.AUTO);
+            }, 1500);
+            else {
+                hud.showPrompt(new BlastHud.PromptActions() {
+                    @Override
+                    public void auto() {
+                        start(Mode.AUTO);
+                    }
+
+                    @Override
+                    public void hints() {
+                        start(Mode.HINT);
+                    }
+
+                    @Override
+                    public void dismiss() {
+                        hud.hide();
+                    }
+                });
+                main.postDelayed(() -> {
+                    if (mode == Mode.OFF) hud.hide();
+                }, 8000);
+            }
+        } else if (!inGame && mode == Mode.OFF) {
+            hud.hide();
+        }
+    }
+
+    private final Map<String, Boolean> gameCache = new HashMap<>();
+
+    private boolean isGame(String pkg) {
+        if (pkg.equals(Prefs.blastPackage(svc))) return true;
+        Boolean b = gameCache.get(pkg);
+        if (b != null) return b;
+        boolean yes = false;
+        for (String k : KNOWN_PACKAGES) if (k.equals(pkg)) yes = true;
+        if (!yes) {
+            try {
+                PackageManager pm = svc.getPackageManager();
+                CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+                yes = label != null && label.toString().toLowerCase(Locale.ROOT).contains(GAME_LABEL);
+            } catch (Exception ignored) {
+            }
+        }
+        gameCache.put(pkg, yes);
+        return yes;
+    }
+
+    /** Open Block Blast. False if it isn't installed. */
+    boolean launchGame() {
+        PackageManager pm = svc.getPackageManager();
+        String saved = Prefs.blastPackage(svc);
+        String pkg = null;
+        if (!saved.isEmpty() && pm.getLaunchIntentForPackage(saved) != null) pkg = saved;
+        if (pkg == null) {
+            for (String k : KNOWN_PACKAGES) if (pm.getLaunchIntentForPackage(k) != null) pkg = k;
+        }
+        if (pkg == null) {
+            Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> apps = pm.queryIntentActivities(q, 0);
+            for (ResolveInfo ri : apps) {
+                CharSequence l = ri.loadLabel(pm);
+                if (l != null && l.toString().toLowerCase(Locale.ROOT).contains(GAME_LABEL)) {
+                    pkg = ri.activityInfo.packageName;
+                    break;
+                }
+            }
+        }
+        if (pkg == null) return false;
+        Intent i = pm.getLaunchIntentForPackage(pkg);
+        if (i == null) return false;
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            svc.startActivity(i);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static boolean gameInstalled(Context c) {
+        PackageManager pm = c.getPackageManager();
+        String saved = Prefs.blastPackage(c);
+        if (!saved.isEmpty() && pm.getLaunchIntentForPackage(saved) != null) return true;
+        for (String k : KNOWN_PACKAGES) if (pm.getLaunchIntentForPackage(k) != null) return true;
+        Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+            CharSequence l = ri.loadLabel(pm);
+            if (l != null && l.toString().toLowerCase(Locale.ROOT).contains(GAME_LABEL)) return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ the loop
+
+    private void tick() {
+        if (mode == Mode.OFF || setup != null) return;
+        int gen = generation;
+        String app = activeApp();
+        if (app != null && !app.equals(svc.getPackageName())) {
+            boolean was = inGame;
+            foreground = app;
+            inGame = isGame(app);
+            if (inGame && !was) {
+                hud.setState(0);
+                hud.status(null, "Looking at the board");
+            } else if (!inGame) {
+                hud.setState(1);
+                hud.status(null, "Paused · go back to Block Blast to continue");
+                if (hint != null) hint.setVisibility(View.INVISIBLE);
+            }
+        }
+        if (foreground != null && !inGame) {
+            main.postDelayed(() -> {
+                if (gen == generation) tick();
+            }, 1000);
+            return;
+        }
+        boolean hideHint = hint != null && hint.getVisibility() == View.VISIBLE;
+        if (hideHint) hint.setVisibility(View.INVISIBLE);
+        long wait = Math.max(0, lastShot + 360 - SystemClock.uptimeMillis());
+        main.postDelayed(() -> capture(gen), Math.max(wait, hideHint ? 70 : 0));
+    }
+
+    /** The app whose window is active right now (more reliable than window events). */
+    private String activeApp() {
+        try {
+            for (AccessibilityWindowInfo w : svc.getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !(w.isActive() || w.isFocused())) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root == null) continue;
+                CharSequence p = root.getPackageName();
+                return p == null ? null : p.toString();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private void again(int gen, long delay) {
+        main.postDelayed(() -> {
+            if (gen == generation) tick();
+        }, delay);
+    }
+
+    private void capture(int gen) {
+        if (gen != generation || mode == Mode.OFF) return;
+        lastShot = SystemClock.uptimeMillis();
+        try {
+            svc.takeScreenshot(Display.DEFAULT_DISPLAY, work, new AccessibilityService.TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                    BlastVision.Reading r = null;
+                    int w = 0, h = 0;
+                    HardwareBuffer hb = result.getHardwareBuffer();
+                    try {
+                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+                        Bitmap soft = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
+                        if (hw != null) hw.recycle();
+                        if (soft != null) {
+                            w = soft.getWidth();
+                            h = soft.getHeight();
+                            if (pixels == null || pixels.length != w * h) pixels = new int[w * h];
+                            soft.getPixels(pixels, 0, w, 0, 0, w, h);
+                            soft.recycle();
+                            r = new BlastVision(pixels, w, h).read(Prefs.blastBox(svc, w, h), trayScale);
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        hb.close();
+                    }
+                    BlastVision.Reading rr = r;
+                    main.post(() -> onReading(gen, rr));
+                }
+
+                @Override
+                public void onFailure(int errorCode) {
+                    main.post(() -> {
+                        if (gen != generation) return;
+                        if (hint != null) hint.setVisibility(View.VISIBLE);
+                        again(gen, 500);
+                    });
+                }
+            });
+        } catch (Exception e) {
+            again(gen, 800);
+        }
+    }
+
+    private void onReading(int gen, BlastVision.Reading r) {
+        if (gen != generation || mode == Mode.OFF) return;
+        if (hint != null && inGame) hint.setVisibility(View.VISIBLE);
+        if (r == null || !r.ok()) {
+            last = null;
+            fails++;
+            hud.setState(1);
+            if (r != null && r.grid != null) {
+                if (waitingSince == 0) waitingSince = SystemClock.uptimeMillis();
+                hud.status(null, pending != null ? "Watching the move land" : SystemClock.uptimeMillis() - waitingSince > 4000
+                        ? "Waiting · press Play / Play again in the game" : "Waiting for pieces");
+            } else {
+                hud.status(null, fails > 6 ? "Can't find the board · tap the frame button to line it up" : "Looking for the board");
+            }
+            if (hint != null) hint.show(null, null);
+            again(gen, fails > 10 ? 1200 : 600);
+            return;
+        }
+        fails = 0;
+        waitingSince = 0;
+        if (r.trayScale > 0 && r.pieceCount() >= 2) trayScale = r.trayScale;
+        // remember which app the board is in
+        if (foreground != null && Prefs.blastPackage(svc).isEmpty()) {
+            Prefs.setBlastPackage(svc, foreground);
+            gameCache.put(foreground, true);
+            inGame = true;
+        }
+        // wait until two screenshots in a row agree (animations finished)
+        if (!r.sameAs(last)) {
+            last = r;
+            again(gen, 0);
+            return;
+        }
+        if (pending != null) {
+            learn(pending, r);
+            pending = null;
+            if (mode == Mode.OFF || gen != generation) return;
+        }
+        if (mode == Mode.HINT && hinted != null && r.sameAs(hinted)) {
+            again(gen, 900);
+            return;
+        }
+        work.execute(() -> {
+            BlastEngine.Plan plan = engine.solve(r.board, r.pieces());
+            main.post(() -> onPlan(gen, r, plan));
+        });
+    }
+
+    private void onPlan(int gen, BlastVision.Reading r, BlastEngine.Plan plan) {
+        if (gen != generation || mode == Mode.OFF) return;
+        if (plan.moves.isEmpty()) {
+            hud.setState(2);
+            hud.status(null, "No moves left · start a new game and I'll keep going");
+            if (hint != null) hint.show(null, null);
+            hinted = null;
+            again(gen, 1500);
+            return;
+        }
+        hud.setState(0);
+        if (mode == Mode.HINT) {
+            if (hint != null) hint.show(r, plan);
+            hinted = r;
+            int cleared = 0;
+            for (BlastEngine.Move m : plan.moves) cleared += m.cleared;
+            hud.status(null, "Place them in order 1 → " + plan.moves.size()
+                    + (cleared > 0 ? " · clears " + cleared + (cleared == 1 ? " line" : " lines") : "")
+                    + (plan.complete ? "" : " · only " + plan.moves.size() + " fit"));
+            again(gen, 900);
+            return;
+        }
+        if (!inGame && foreground != null) {
+            again(gen, 1000);
+            return;
+        }
+        BlastEngine.Move m = plan.moves.get(0);
+        BlastVision.Slot s = r.slots[m.slot];
+        if (s == null) {
+            again(gen, 400);
+            return;
+        }
+        float[] to = aim(r.grid, m);
+        Pending p = new Pending();
+        p.board = r.board;
+        p.move = m;
+        pending = p;
+        hud.status(null, "Move " + (moves + 1) + (lines > 0 ? " · " + lines + (lines == 1 ? " line" : " lines") + " cleared" : "")
+                + (plan.complete ? "" : " · last pieces that fit"));
+        int[] sp = speed();
+        drag(s.centerX(), s.centerY(), to[0], to[1], sp[0], sp[1], ok -> {
+            if (gen != generation) return;
+            if (!ok) pending = null;
+            again(gen, sp[2]);
+        });
+    }
+
+    /** {hold before moving, move time, wait after dropping} in ms. */
+    private int[] speed() {
+        switch (Prefs.blastSpeed(svc)) {
+            case 0:
+                return new int[]{160, 650, 900};
+            case 2:
+                return new int[]{70, 230, 380};
+            default:
+                return new int[]{110, 380, 560};
+        }
+    }
+
+    // ------------------------------------------------------------------ aiming
+
+    private static float[] defaultOffsets() {
+        // the game draws a held piece above the finger: guess its bottom sits about 1.2 cells up
+        float[] o = new float[11];
+        o[0] = 0;
+        for (int hgt = 1; hgt <= 5; hgt++) o[hgt] = hgt / 2f + 1.2f;
+        return o;
+    }
+
+    /** Where to lift the finger so the piece lands at (row, col). */
+    private float[] aim(BlastVision.Grid g, BlastEngine.Move m) {
+        int hgt = Math.max(1, Math.min(5, m.piece.h));
+        float tx = g.cx(m.col + m.piece.w / 2f), ty = g.cy(m.row + m.piece.h / 2f);
+        float x = tx + offsets[0] * g.cell, y = ty + offsets[hgt] * g.cell;
+        android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
+        x = Math.max(2, Math.min(screen.width() - 3, x));
+        y = Math.max(2, Math.min(screen.height() - 3, y));
+        return new float[]{x, y};
+    }
+
+    /** Compare where the piece landed with where we aimed, and correct the aim. */
+    private void learn(Pending p, BlastVision.Reading r) {
+        BlastEngine.Move m = p.move;
+        BlastEngine.Piece piece = m.piece;
+        int hgt = Math.max(1, Math.min(5, piece.h));
+        long expected = BlastEngine.place(p.board, piece.mask << (m.row * 8 + m.col), null);
+        if (r.board == expected) {
+            hit(m, hgt);
+            return;
+        }
+        // landed somewhere else? find where
+        for (int row = 0; row + piece.h <= 8; row++)
+            for (int col = 0; col + piece.w <= 8; col++) {
+                long spot = piece.mask << (row * 8 + col);
+                if ((p.board & spot) != 0) continue;
+                if (BlastEngine.place(p.board, spot, null) == r.board) {
+                    float dr = row - m.row, dc = col - m.col;
+                    // finger too low -> piece landed lower -> aim higher next time
+                    offsets[hgt] -= dr;
+                    for (int k = 1; k <= 5; k++) if (k != hgt && offsets[5 + k] == 0) offsets[k] -= dr;
+                    offsets[0] -= dc;
+                    hit(m, hgt);
+                    return;
+                }
+            }
+        if (r.board == p.board) {
+            // nothing changed: it was dropped off the board or on top of blocks. Try another aim.
+            notPlaced++;
+            if (notPlaced == 1) baseDy = offsets[hgt];
+            float[] tries = {-0.8f, 0.8f, -1.6f, 1.6f, -2.4f, 2.4f, -3.2f};
+            if (notPlaced - 1 < tries.length) {
+                offsets[hgt] = baseDy + tries[notPlaced - 1];
+                if (offsets[5 + hgt] == 0)
+                    for (int k = 1; k <= 5; k++) if (offsets[5 + k] == 0) offsets[k] = k / 2f + (offsets[hgt] - hgt / 2f);
+                hud.status(null, "Adjusting my aim");
+            } else {
+                stop(null);
+                notifyStuck();
+            }
+        }
+        // anything else (misread, animation): just look again
+    }
+
+    private void hit(BlastEngine.Move m, int hgt) {
+        moves++;
+        lines += m.cleared;
+        notPlaced = 0;
+        offsets[5 + hgt] = Math.min(99, offsets[5 + hgt] + 1);
+        if (moves % 6 == 0) Prefs.setBlastOffsets(svc, offsets);
+    }
+
+    private void notifyStuck() {
+        BubbleService s = BubbleService.instance;
+        if (s != null) s.blastMessage("Couldn't place the pieces", "Tap Block Blast → line up the board, then try again");
+    }
+
+    // ------------------------------------------------------------------ the finger
+
+    interface Done {
+        void run(boolean ok);
+    }
+
+    /**
+     * Press on (x1, y1), hold a moment so the game picks the piece up, slide to (x2, y2), hold, let go.
+     * Uses one continued stroke in three parts; falls back to a single stroke if the phone refuses.
+     */
+    private void drag(float x1, float y1, float x2, float y2, int holdMs, int moveMs, Done done) {
+        if (singleStroke) {
+            Path p = new Path();
+            p.moveTo(x1, y1);
+            p.lineTo(x1, y1 + 2);
+            p.lineTo(x2, y2);
+            dispatch(new GestureDescription.StrokeDescription(p, 0, holdMs + moveMs + 80), done);
+            return;
+        }
+        Path a = new Path();
+        a.moveTo(x1, y1);
+        a.lineTo(x1, y1 + 2);
+        GestureDescription.StrokeDescription s1 = new GestureDescription.StrokeDescription(a, 0, holdMs, true);
+        dispatch(s1, ok1 -> {
+            if (!ok1) {
+                singleStroke = true;
+                done.run(false);
+                return;
+            }
+            Path b = new Path();
+            b.moveTo(x1, y1 + 2);
+            b.lineTo(x2, y2);
+            GestureDescription.StrokeDescription s2 = s1.continueStroke(b, 0, moveMs, true);
+            dispatch(s2, ok2 -> {
+                if (!ok2) {
+                    singleStroke = true;
+                    done.run(false);
+                    return;
+                }
+                Path c = new Path();
+                c.moveTo(x2, y2);
+                c.lineTo(x2 + 1, y2);
+                dispatch(s2.continueStroke(c, 0, 90, false), done);
+            });
+        });
+    }
+
+    private void dispatch(GestureDescription.StrokeDescription s, Done done) {
+        GestureDescription g = new GestureDescription.Builder().addStroke(s).build();
+        boolean sent = svc.dispatchGesture(g, new AccessibilityService.GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gd) {
+                done.run(true);
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gd) {
+                done.run(false);
+            }
+        }, main);
+        if (!sent) done.run(false);
+    }
+
+    // ------------------------------------------------------------------ hint layer
+
+    private void addHint() {
+        if (hint != null) return;
+        hint = new BlastHintView(svc);
+        WindowManager.LayoutParams p = fullScreen(false);
+        try {
+            wm.addView(hint, p);
+        } catch (Exception e) {
+            hint = null;
+        }
+    }
+
+    private void removeHint() {
+        if (hint == null) return;
+        try {
+            wm.removeView(hint);
+        } catch (Exception ignored) {
+        }
+        hint = null;
+    }
+
+    private static WindowManager.LayoutParams fullScreen(boolean touchable) {
+        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+        if (!touchable) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        p.setFitInsetsTypes(0);
+        return p;
+    }
+
+    // ------------------------------------------------------------------ line up the board
+
+    /** Freeze the screen and let the user line the frame up with the board. */
+    void openSetup() {
+        if (setup != null) return;
+        generation++; // pause the loop while the setup is open
+        hud.hideNow();
+        if (hint != null) hint.setVisibility(View.INVISIBLE);
+        BubbleService s = BubbleService.instance;
+        if (s != null) s.setBubbleHidden(true);
+        main.postDelayed(() -> svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(),
+                new AccessibilityService.TakeScreenshotCallback() {
+                    @Override
+                    public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                        HardwareBuffer hb = result.getHardwareBuffer();
+                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+                        Bitmap soft = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
+                        hb.close();
+                        if (soft == null) {
+                            setupFinished();
+                            return;
+                        }
+                        showSetup(soft);
+                    }
+
+                    @Override
+                    public void onFailure(int errorCode) {
+                        setupFinished();
+                    }
+                }), 250);
+    }
+
+    private void showSetup(Bitmap shot) {
+        int w = shot.getWidth(), h = shot.getHeight();
+        int[] start = Prefs.blastBox(svc, w, h);
+        if (start == null) {
+            int[] px = new int[w * h];
+            shot.getPixels(px, 0, w, 0, 0, w, h);
+            BlastVision.Grid g = new BlastVision(px, w, h).findBoard();
+            if (g != null) start = new int[]{Math.round(g.x0), Math.round(g.y0), Math.round(g.right()), Math.round(g.bottom())};
+        }
+        setupShot = shot;
+        setup = new BlastSetupView(svc, shot, start, new BlastSetupView.Listener() {
+            @Override
+            public void done(int[] box) {
+                if (box != null) {
+                    Prefs.setBlastBox(svc, w, h, box);
+                    Prefs.setBlastOffsets(svc, null);
+                    offsets = defaultOffsets();
+                }
+                removeSetup(box);
+            }
+
+            @Override
+            public void reset() {
+                Prefs.resetBlast(svc);
+                offsets = defaultOffsets();
+                trayScale = 0;
+                removeSetup(null);
+            }
+        });
+        try {
+            wm.addView(setup, fullScreen(true));
+        } catch (Exception e) {
+            setup = null;
+            setupFinished();
+        }
+    }
+
+    private void removeSetup(int[] box) {
+        if (setup != null) {
+            try {
+                wm.removeView(setup);
+            } catch (Exception ignored) {
+            }
+            setup = null;
+        }
+        if (setupShot != null) {
+            setupShot.recycle();
+            setupShot = null;
+        }
+        setupFinished();
+    }
+
+    private void setupFinished() {
+        if (mode != Mode.OFF) {
+            generation++;
+            last = null;
+            hinted = null;
+            pending = null;
+            hud.showPlaying(mode == Mode.AUTO, hudActions);
+            hud.status(null, "Looking at the board");
+            if (hint != null) hint.setVisibility(View.VISIBLE);
+            again(generation, 300);
+        } else {
+            BubbleService s = BubbleService.instance;
+            if (s != null) s.setBubbleHidden(false);
+        }
+    }
+}

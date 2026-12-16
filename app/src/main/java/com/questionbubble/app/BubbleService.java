@@ -68,6 +68,7 @@ public class BubbleService extends AccessibilityService {
     private MenuPopover menu;
     private Island island;
     private SelectionView selection;
+    private BlastPlayer blast;
     private Bitmap screenshot;
     private boolean busy;
     private long menuClosedAt;
@@ -129,6 +130,7 @@ public class BubbleService extends AccessibilityService {
                 island.show(Island.Kind.INFO, "Bubble hidden", "Open My App to bring it back", 3200);
             }
         });
+        blast = new BlastPlayer(this, wm, () -> setBubbleHidden(false));
         Prefs.sp(this).registerOnSharedPreferenceChangeListener(prefListener);
         if (Prefs.bubbleVisible(this)) showBubble();
         instance = this;
@@ -140,7 +142,45 @@ public class BubbleService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Not used: the service exists for overlays and screenshots.
+        // Only used to know which app is on screen, so Block Blast auto-play can start, pause and
+        // never touch any other app.
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && blast != null
+                && event.getPackageName() != null) {
+            blast.onForeground(event.getPackageName().toString());
+        }
+    }
+
+    // ---------------------------------------------------------------- Block Blast
+
+    /** Hide the orb while auto-play runs (it would cover the board), show it again after. */
+    void setBubbleHidden(boolean hidden) {
+        if (bubble != null && bubble.isShowing()) bubble.setHidden(hidden);
+    }
+
+    void blastMessage(String title, String body) {
+        if (island != null) island.show(Island.Kind.INFO, title, body, 5000);
+    }
+
+    BlastPlayer.Mode blastMode() {
+        return blast == null ? BlastPlayer.Mode.OFF : blast.mode();
+    }
+
+    /** Start auto-play or hints (from the bubble or the app), or stop them with Mode.OFF. */
+    void startBlast(BlastPlayer.Mode m) {
+        if (blast == null) return;
+        if (m == BlastPlayer.Mode.OFF) {
+            blast.stop(null);
+            return;
+        }
+        if (!BlastPlayer.gameInstalled(this)) {
+            island.show(Island.Kind.INFO, "Block Blast isn't installed", "Install it from the Play Store, then try again", 4500);
+            return;
+        }
+        blast.start(m);
+    }
+
+    void blastSetup() {
+        if (blast != null) blast.openSetup();
     }
 
     @Override
@@ -173,6 +213,7 @@ public class BubbleService extends AccessibilityService {
             Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener);
         } catch (Exception ignored) {
         }
+        if (blast != null) blast.destroy();
         if (menu != null) menu.dismissNow();
         removeSelection(false);
         if (island != null) island.hideNow();
@@ -289,6 +330,24 @@ public class BubbleService extends AccessibilityService {
                         closeMenu();
                         island.show(Island.Kind.INFO, "Add that AI's key first", "Opening My App", 3000);
                         openApp();
+                    }
+
+                    @Override
+                    public void blastAuto() {
+                        closeMenu();
+                        startBlast(blastMode() == BlastPlayer.Mode.AUTO ? BlastPlayer.Mode.OFF : BlastPlayer.Mode.AUTO);
+                    }
+
+                    @Override
+                    public void blastHint() {
+                        closeMenu();
+                        startBlast(blastMode() == BlastPlayer.Mode.HINT ? BlastPlayer.Mode.OFF : BlastPlayer.Mode.HINT);
+                    }
+
+                    @Override
+                    public void blastSetup() {
+                        closeMenu();
+                        BubbleService.this.blastSetup();
                     }
 
                     @Override

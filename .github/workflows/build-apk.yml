@@ -24,3 +24,6 @@ jobs:
         with:
           name: QuestionBubble-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Unit tests (Block Blast engine and screen reader)
+        run: ./gradlew testDebugUnitTest --no-daemon

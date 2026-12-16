@@ -57,4 +57,7 @@ android {
 dependencies {
     // Official Anthropic SDK, used for Claude
     implementation 'com.anthropic:anthropic-java:3.2.0'
+
+    // Unit tests for the Block Blast engine and screen reader (plain JVM)
+    testImplementation 'junit:junit:4.13.2'
 }

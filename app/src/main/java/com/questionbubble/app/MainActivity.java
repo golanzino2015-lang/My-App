@@ -424,6 +424,33 @@ public class MainActivity extends Activity {
                 Rows.value(this, null), () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
         add(bub, 10, step++);
 
+        add(Rows.section(this, "Block Blast"), 30, step++);
+        LinearLayout blast = Rows.group(this);
+        Rows.add(blast, Rows.row(this, R.drawable.ic_bot, "Play Block Blast for me", "Opens the game and plays",
+                Rows.value(this, null), () -> {
+                    BubbleService s = BubbleService.instance;
+                    if (s == null) {
+                        Snack.show(this, "Turn on Accessibility for My App first", R.drawable.ic_alert);
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        return;
+                    }
+                    s.startBlast(BlastPlayer.Mode.AUTO);
+                }));
+        ToggleView auto = new ToggleView(this, Prefs.blastAutoStart(this));
+        auto.setListener(on -> Prefs.setBlastAutoStart(this, on));
+        Rows.add(blast, Rows.row(this, R.drawable.ic_sparkles, "Start by itself",
+                "Auto-play as soon as the game opens", auto, null));
+        SegmentedView speed = new SegmentedView(this, new String[]{"Calm", "Normal", "Fast"}, Prefs.blastSpeed(this));
+        speed.setLayoutParams(new LinearLayout.LayoutParams(dp(190), Theme.WRAP));
+        speed.setListener(i -> Prefs.setBlastSpeed(this, i));
+        Rows.add(blast, Rows.row(this, R.drawable.ic_replay, "Speed", null, speed, null));
+        Rows.add(blast, Rows.row(this, R.drawable.ic_trash, "Reset board setup",
+                "Forget the lined-up board and learned aim", Rows.value(this, null), () -> {
+                    Prefs.resetBlast(this);
+                    Snack.show(this, "Board setup reset", R.drawable.ic_check);
+                }));
+        add(blast, 10, step++);
+
         add(Rows.section(this, "General"), 30, step++);
         LinearLayout gen = Rows.group(this);
         Rows.add(gen, Rows.row(this, R.drawable.ic_replay, "Replay intro", null, Rows.value(this, null), () -> {
