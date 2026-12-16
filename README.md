@@ -54,3 +54,33 @@ Requires Android 11 or newer.
   it can't line a piece up, it slides the finger to the bottom of the screen so the piece goes back
   to the tray instead of landing somewhere wrong. Where the finger ended up is remembered for every
   row and column, so later drags start close and need fewer corrections.
+
+Tests: `./gradlew testDebugUnitTest` runs engine self-play games and reads drawn test screens.
+
+## Code layout
+
+```
+app/src/main/java/com/questionbubble/app/
+  BlastEngine.java          solver: every order and position of the tray pieces
+  BlastVision.java          reads the board and tray from a screenshot
+  BlastPlayer.java          auto-play / hint loop: screenshot, read, solve, drag, learn the aim
+  BlastAim.java             remembers the finger offset for every board row and column
+  BlastHud.java             control pill at the top while it plays
+  BlastHintView.java        numbered ghost pieces showing the best moves
+  BlastSetupView.java       line up the board by hand (once)
+  BubbleService.java        accessibility service: the bubble, its menu, auto-play
+  FloatingBubble.java       orb window: drag, spring, fling, snapping, idle dim
+  DismissTarget.java        drop-to-hide target
+  MenuPopover.java          the menu that grows out of the orb
+  Island.java               top-of-screen message pill
+  OrbRenderer.java/OrbView  the animated orb
+  OnboardingActivity.java   first-launch flow
+  MainActivity.java         home and settings
+  Sheet.java / Sheets.java  bottom sheets (theme, help)
+  Theme.java / Fonts.java   colors, Inter type scale, motion, helpers
+  Palette.java              color themes
+  PillButton, ToggleView, SegmentedView, Spinner, CheckView, Snack, Rows
+  Prefs.java                settings storage
+```
+
+Typeface: **Inter** (bundled, SIL Open Font License, see `FONT_LICENSE_Inter.txt`).
