@@ -173,7 +173,7 @@ public class MainActivity extends Activity {
         }));
         add(look, 10, step++);
 
-        TextView foot = Theme.text(this, APP_NAME + " · Version 2.0 · Not made by or affiliated with the makers of Block Blast", Theme.Type.LABEL);
+        TextView foot = Theme.text(this, APP_NAME + " · Version " + versionName() + " · Not made by or affiliated with the makers of Block Blast", Theme.Type.LABEL);
         foot.setTextColor(Theme.TEXT_3);
         foot.setGravity(Gravity.CENTER);
         add(foot, 30, step);
@@ -202,5 +202,13 @@ public class MainActivity extends Activity {
 
     private int dp(float v) {
         return Theme.dp(this, v);
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
     }
 }

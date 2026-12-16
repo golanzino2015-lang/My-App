@@ -60,7 +60,12 @@ final class BlastHud {
         dp0.leftMargin = dp(6);
         dp0.rightMargin = dp(10);
         pill.addView(dot, dp0);
-        pill.addView(texts(auto ? "Auto-play" : "Hints", "Starting"), new LinearLayout.LayoutParams(0, Theme.WRAP, 1));
+        String version = "";
+        try {
+            version = " · v" + c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        pill.addView(texts(auto ? "Auto-play" : "Hints", "Starting" + version), new LinearLayout.LayoutParams(0, Theme.WRAP, 1));
         modeBtn = iconButton(auto ? R.drawable.ic_bulb : R.drawable.ic_bot, a::switchMode);
         pill.addView(modeBtn);
         pill.addView(iconButton(R.drawable.ic_maximize, a::setup));
