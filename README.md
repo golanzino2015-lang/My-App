@@ -40,6 +40,10 @@ Requires Android 11 or newer.
   piece is placed, the app compares the shape that appeared on the board with the tray picture and
   measures the exact tray block size from it, then reads every tray piece with that size from then
   on. *Reset board setup* forgets it.
+- **Record auto-play** (in the app's settings) saves, for each of the first 12 moves, the
+  screenshots it looked at with its findings drawn on (blue board, green target, yellow ring =
+  where it looked for the held piece, red = where it saw it, white = the finger) and a log, to
+  *Downloads/BlastBot/<time>/*. Send those for bug reports.
 - **If it can't find the board**: in the game, tap the bubble → **Board**, drag the frame onto
   the board and save. It's remembered for your screen size. *Reset board setup* in the app forgets it.
 - When a game ends it waits. Press *Play again* in the game and it carries on.

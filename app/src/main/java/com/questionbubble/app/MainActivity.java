@@ -122,6 +122,10 @@ public class MainActivity extends Activity {
         speed.setLayoutParams(new LinearLayout.LayoutParams(dp(190), Theme.WRAP));
         speed.setListener(i -> Prefs.setBlastSpeed(this, i));
         Rows.add(blast, Rows.row(this, R.drawable.ic_replay, "Speed", null, speed, null));
+        ToggleView rec = new ToggleView(this, Prefs.blastRecord(this));
+        rec.setListener(on -> Prefs.setBlastRecord(this, on));
+        Rows.add(blast, Rows.row(this, R.drawable.ic_maximize, "Record auto-play",
+                "Saves what it sees on each move to Downloads/BlastBot, to send for bug reports", rec, null));
         Rows.add(blast, Rows.row(this, R.drawable.ic_trash, "Reset board setup",
                 "Forget the lined-up board", Rows.value(this, null), () -> {
                     Prefs.resetBlast(this);

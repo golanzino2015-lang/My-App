@@ -78,7 +78,9 @@ final class BlastPlayer {
     private float trayScale;
     private boolean scaleSure;          // trayScale was measured from a real placement
     private BlastVision.Reading prevStable;
+    private BlastRecorder recorder;     // bug-report recording, when turned on in Settings
     private Pending pending;
+    private BlastRecorder lastRec;      // the recorder of the move whose result we're waiting for
     private boolean singleStroke;
     private long waitingSince;
 
@@ -123,6 +125,13 @@ final class BlastPlayer {
         scaleSure = Prefs.blastTraySure(svc);
         trayScale = scaleSure ? Prefs.blastTrayScale(svc) : 0;
         prevStable = null;
+        recorder = Prefs.blastRecord(svc) && m == Mode.AUTO ? new BlastRecorder(svc) : null;
+        if (recorder != null) {
+            android.graphics.Rect scr = wm.getMaximumWindowMetrics().getBounds();
+            recorder.line("Blast Bot recording · screen " + scr.width() + "x" + scr.height()
+                    + " · Android " + android.os.Build.VERSION.SDK_INT + " · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                    + " · speed " + Prefs.blastSpeed(svc));
+        }
         hud.showPlaying(m == Mode.AUTO, hudActions);
         hud.status(null, "Looking at the board");
         BubbleService bs = BubbleService.instance;
@@ -142,6 +151,15 @@ final class BlastPlayer {
         mode = Mode.OFF;
         current = Mode.OFF;
         generation++;
+        if (recorder != null) {
+            BlastRecorder rec = recorder;
+            recorder = null;
+            rec.line("stopped" + (why != null ? ": " + why : ""));
+            try {
+                work.execute(rec::flush);
+            } catch (Exception ignored) {
+            }
+        }
         pending = null;
         removeHint();
         hud.hide();
@@ -643,6 +661,8 @@ final class BlastPlayer {
         boolean shotWaiting, shotReady, shotFailed;
         float[] seen;
         int steps, missing, holds, wiggle = 1;
+        BlastRecorder rec;          // set while this move is being recorded
+        int frames;
     }
 
     /** Most corrections before giving up on lining up a piece. */
@@ -677,6 +697,17 @@ final class BlastPlayer {
         hud.status(null, "Move " + (moves + 1) + " · lining it up");
         int[] sp = speed();
         float[] grab = grabPoint(s, m.piece);
+        if (recorder != null && recorder.wanted()) {
+            BlastRecorder rec = t.rec = recorder;
+            rec.startMove(m.piece.name + " (" + m.piece.w + "x" + m.piece.h + ") from tray slot " + m.slot
+                    + " to row " + m.row + " col " + m.col
+                    + String.format(Locale.US, " | grid x0=%.1f y0=%.1f cell=%.1f | slot box %d,%d-%d,%d | press %.0f,%.0f | first finger spot %.0f,%.0f (lift %.1f rows)",
+                    t.g.x0, t.g.y0, t.g.cell, s.left, s.top, s.right, s.bottom, grab[0], grab[1], start[0], start[1],
+                    liftRows(m.row + (m.piece.h - 1) / 2f)));
+            int[] ref = t.ref;
+            String name = String.format(Locale.US, "m%02d_0_before.jpg", rec.move());
+            work.execute(() -> rec.frame(name, ref, t.w, t.h, t.g, m, Float.NaN, Float.NaN, Float.NaN, Float.NaN, grab[0], grab[1]));
+        }
         Path a = new Path();
         a.moveTo(grab[0], grab[1]);
         a.lineTo(grab[0], grab[1] + 2);
@@ -684,6 +715,7 @@ final class BlastPlayer {
         t.y = grab[1] + 2;
         t.stroke = new GestureDescription.StrokeDescription(a, 0, sp[0], true);
         dispatch(t.stroke, ok -> {
+            if (t.rec != null) t.rec.line("press: " + (ok ? "ok" : "REFUSED by the phone -> switching to plain drags"));
             if (!ok) {
                 // this phone can't keep a finger down between gestures: use plain drags
                 singleStroke = true;
@@ -775,6 +807,15 @@ final class BlastPlayer {
                             float[] exp = expected(t);
                             seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove,
                                     t.move.piece.mask, exp[0], exp[1]);
+                            if (t.rec != null) {
+                                t.frames++;
+                                float fx = t.x, fy = t.y;
+                                t.rec.line(String.format(Locale.US, "  shot %d: finger %.0f,%.0f | expected piece centre row %.2f col %.2f | seen %s",
+                                        t.frames, fx, fy, exp[0], exp[1],
+                                        seen == null ? "NOTHING" : String.format(Locale.US, "row %.2f col %.2f (patch %.1f cells)", seen[0], seen[1], seen[2])));
+                                t.rec.frame(String.format(Locale.US, "m%02d_%d.jpg", t.rec.move(), t.frames), cur, t.w, t.h, t.g, t.move,
+                                        exp[0], exp[1], seen == null ? Float.NaN : seen[0], seen == null ? Float.NaN : seen[1], fx, fy);
+                            }
                         }
                         float[] s2 = seen;
                         main.post(() -> shot(t, s2, failed));
@@ -782,6 +823,7 @@ final class BlastPlayer {
 
                     @Override
                     public void onFailure(int errorCode) {
+                        if (t.rec != null) t.rec.line("  screenshot failed, code " + errorCode);
                         main.post(() -> shot(t, null, true));
                     }
                 });
@@ -840,6 +882,9 @@ final class BlastPlayer {
         t.side = (t.x - t.g.x0) / cell - (t.seen[1] - t.massCol + p.w / 2f);
         float er = t.seen[0] - t.targetRow, ec = t.seen[1] - t.targetCol;
         t.steps++;
+        if (t.rec != null)
+            t.rec.line(String.format(Locale.US, "  -> off by %.2f rows, %.2f cols (piece sits %.2f rows above, %.2f cols beside the finger)",
+                    er, ec, t.lift, t.side));
         if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED) {
             letGo(t, true);
             return;
@@ -862,6 +907,11 @@ final class BlastPlayer {
     private void letGo(Track t, boolean onTarget) {
         int gen = t.gen;
         int settle = speed()[2];
+        if (t.rec != null) {
+            t.rec.line(onTarget ? String.format(Locale.US, "  LET GO on target at finger %.0f,%.0f", t.x, t.y)
+                    : "  PUT BACK (" + (t.missing >= 3 ? "couldn't see the piece" : t.gen != generation ? "stopped" : "couldn't line it up") + ")");
+            lastRec = t.rec;
+        }
         if (onTarget) {
             moveTo(t, t.x, t.y, 60, false, ok -> {
                 if (gen == generation) again(gen, settle);
@@ -876,6 +926,10 @@ final class BlastPlayer {
 
     /** The phone cancelled the gesture (you touched the screen, a popup, ...): just look again. */
     private void cancelled(Track t) {
+        if (t.rec != null) {
+            t.rec.line("  gesture CANCELLED by the phone");
+            t.rec.flush();
+        }
         if (t.gen != generation) return;
         pending = null;
         again(t.gen, speed()[2]);
@@ -982,6 +1036,24 @@ final class BlastPlayer {
 
     /** After a drop: count the move if the board changed; stop if pieces keep not going in. */
     private void learn(Pending p, BlastVision.Reading r) {
+        if (lastRec != null) {
+            BlastRecorder rec = lastRec;
+            lastRec = null;
+            BlastEngine.Move m = p.move;
+            long expected = BlastEngine.place(p.board, m.piece.mask << (m.row * 8 + m.col), null);
+            rec.line("  result: " + (r.board == expected ? "LANDED RIGHT" : r.board == p.board ? "NOT PLACED" : "LANDED SOMEWHERE ELSE")
+                    + "\n" + BlastEngine.boardString(r.board));
+            if (pixels != null && pixels.length == shotW * shotH) {
+                int[] px = pixels.clone();
+                int w = shotW, h = shotH, n = rec.move();
+                work.execute(() -> {
+                    rec.frame(String.format(Locale.US, "m%02d_after.jpg", n), px, w, h, r.grid, m, Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN);
+                    rec.flush();
+                });
+            } else {
+                work.execute(rec::flush);
+            }
+        }
         if (r.board != p.board) {
             hit(p.move);
             return;

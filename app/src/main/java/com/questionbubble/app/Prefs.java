@@ -114,6 +114,15 @@ final class Prefs {
         sp(c).edit().putFloat("blast_tray_scale", s).putBoolean("blast_tray_sure", true).apply();
     }
 
+    /** Save screenshots and a log of each auto-play move to Downloads/BlastBot (bug reports). */
+    static boolean blastRecord(Context c) {
+        return sp(c).getBoolean("blast_record", false);
+    }
+
+    static void setBlastRecord(Context c, boolean on) {
+        sp(c).edit().putBoolean("blast_record", on).apply();
+    }
+
     /** Was the tray scale measured from a real placement (not just guessed)? */
     static boolean blastTraySure(Context c) {
         return sp(c).getBoolean("blast_tray_sure", false);
