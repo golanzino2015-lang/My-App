@@ -5,10 +5,6 @@ import static org.junit.Assert.assertNotNull;
 
 import com.questionbubble.app.BlastEngine.Piece;
 
-import java.awt.Color;
-import java.awt.GradientPaint;
-import java.awt.Graphics2D;
-import java.awt.image.BufferedImage;
 import java.util.Random;
 
 import org.junit.Test;
@@ -20,17 +16,50 @@ import org.junit.Test;
  */
 public class BlastVisionTest {
 
-    private static final Color[] BLOCK = {new Color(0xE84B4B), new Color(0xF29B2C), new Color(0xF5D03A),
-            new Color(0x5CC94A), new Color(0x3FC8E6), new Color(0x3E6EF0), new Color(0x9B59E0)};
+    private static final int[] BLOCK = {0xE84B4B, 0xF29B2C, 0xF5D03A, 0x5CC94A, 0x3FC8E6, 0x3E6EF0, 0x9B59E0};
 
-    private static void block(Graphics2D g, int x, int y, int s, Color c) {
-        g.setColor(c);
-        g.fillRect(x, y, s, s);
+    /** A tiny canvas over plain pixels (Android unit tests can't use java.awt). */
+    private static final class Canvas {
+        final int w, h;
+        final int[] px;
+
+        Canvas(int w, int h) {
+            this.w = w;
+            this.h = h;
+            px = new int[w * h];
+        }
+
+        void rect(int x, int y, int rw, int rh, int rgb) {
+            for (int yy = Math.max(0, y); yy < Math.min(h, y + rh); yy++)
+                for (int xx = Math.max(0, x); xx < Math.min(w, x + rw); xx++)
+                    px[yy * w + xx] = 0xFF000000 | rgb;
+        }
+
+        void verticalGradient(int top, int bottom) {
+            for (int y = 0; y < h; y++) {
+                float t = y / (float) (h - 1);
+                int r = Math.round(((top >> 16) & 255) * (1 - t) + ((bottom >> 16) & 255) * t);
+                int g = Math.round(((top >> 8) & 255) * (1 - t) + ((bottom >> 8) & 255) * t);
+                int b = Math.round((top & 255) * (1 - t) + (bottom & 255) * t);
+                rect(0, y, w, 1, r << 16 | g << 8 | b);
+            }
+        }
+    }
+
+    private static int shade(int rgb, float f) {
+        int r = Math.min(255, Math.round(((rgb >> 16) & 255) * f));
+        int g = Math.min(255, Math.round(((rgb >> 8) & 255) * f));
+        int b = Math.min(255, Math.round((rgb & 255) * f));
+        return r << 16 | g << 8 | b;
+    }
+
+    /** A block with a light top edge and a dark bottom edge, like the game's bevel. */
+    private static void block(Canvas g, int x, int y, int s, int rgb) {
+        g.rect(x, y, s, s, rgb);
         int b = Math.max(2, s / 7);
-        g.setColor(c.brighter());
-        g.fillPolygon(new int[]{x, x + s, x + s - b, x + b}, new int[]{y, y, y + b, y + b}, 4);
-        g.setColor(c.darker());
-        g.fillPolygon(new int[]{x, x + s, x + s - b, x + b}, new int[]{y + s, y + s, y + s - b, y + s - b}, 4);
+        g.rect(x, y, s, b, shade(rgb, 1.3f));
+        g.rect(x, y + s - b, s, b, shade(rgb, 0.7f));
+        g.rect(x, y + b, b, s - 2 * b, shade(rgb, 1.15f));
     }
 
     private static final class Screen {
@@ -42,25 +71,19 @@ public class BlastVisionTest {
 
     private static Screen draw(int w, int h, Random rnd) {
         Screen s = new Screen();
-        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = img.createGraphics();
-        g.setPaint(new GradientPaint(0, 0, new Color(0x4A6FC8), 0, h, new Color(0x2E4C9E)));
-        g.fillRect(0, 0, w, h);
-        g.setColor(Color.WHITE);
-        g.fillRoundRect(w / 2 - 80, (int) (h * 0.12), 160, 50, 20, 20); // the score
+        Canvas g = new Canvas(w, h);
+        g.verticalGradient(0x4A6FC8, 0x2E4C9E);
+        g.rect(w / 2 - 80, (int) (h * 0.12), 160, 50, 0xFFFFFF); // the score
         int side = (int) (w * 0.92), bx = (w - side) / 2, by = (int) (h * 0.27);
         int frame = side / 60;
         s.cell = (side - 2 * frame) / 8;
         s.x0 = bx + frame;
         s.y0 = by + frame;
-        g.setColor(new Color(0x141C40));
-        g.fillRoundRect(bx, by, side, side, 18, 18);
-        g.setColor(new Color(0x1E295A));
-        g.fillRect(s.x0, s.y0, s.cell * 8, s.cell * 8);
-        g.setColor(new Color(0x17204A));
+        g.rect(bx, by, side, side, 0x141C40);
+        g.rect(s.x0, s.y0, s.cell * 8, s.cell * 8, 0x1E295A);
         for (int k = 0; k <= 8; k++) {
-            g.fillRect(s.x0 + k * s.cell - 1, s.y0, 2, s.cell * 8);
-            g.fillRect(s.x0, s.y0 + k * s.cell - 1, s.cell * 8, 2);
+            g.rect(s.x0 + k * s.cell - 1, s.y0, 2, s.cell * 8, 0x17204A);
+            g.rect(s.x0, s.y0 + k * s.cell - 1, s.cell * 8, 2, 0x17204A);
         }
         double fill = rnd.nextDouble() * 0.7;
         long board = 0;
@@ -79,20 +102,17 @@ public class BlastVisionTest {
             s.tray[i] = p;
             int cx = s.x0 + (int) ((i + 0.5) * s.cell * 8 / 3.0);
             int px0 = cx - p.w * tc / 2, py0 = trayCy - p.h * tc / 2;
-            Color col = BLOCK[rnd.nextInt(7)];
+            int col = BLOCK[rnd.nextInt(7)];
             for (int r = 0; r < p.h; r++)
                 for (int c = 0; c < p.w; c++)
                     if (p.filled(r, c)) block(g, px0 + c * tc, py0 + r * tc, tc - 1, col);
         }
         int ban = Math.min(140, h - (by + side + (int) (s.cell * 4.4)));
         if (ban > 20) {
-            g.setColor(Color.WHITE);
-            g.fillRect(0, h - ban, w, ban);
-            g.setColor(Color.RED);
-            g.fillRect(30, h - ban + 10, 300, ban - 20);
+            g.rect(0, h - ban, w, ban, 0xFFFFFF);
+            g.rect(30, h - ban + 10, 300, ban - 20, 0xFF0000);
         }
-        g.dispose();
-        s.px = img.getRGB(0, 0, w, h, null, 0, w);
+        s.px = g.px;
         return s;
     }
 
