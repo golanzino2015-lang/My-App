@@ -72,6 +72,8 @@ final class BlastPlayer {
     private int guideStep, guideOdd;
     private long guideBefore;
     private boolean windowShots = true; // screenshot only the game's window, so our highlight isn't in it
+    private boolean lastWasWindowShot;
+    private int windowMisses;
     private int fails, notPlaced, moves, lines;
     private float trayScale;
     private boolean scaleSure;          // trayScale was measured from a real placement
@@ -400,7 +402,10 @@ final class BlastPlayer {
                         }
                     }
                     BlastVision.Reading rr = r;
-                    main.post(() -> onReading(gen, rr));
+                    main.post(() -> {
+                        lastWasWindowShot = true;
+                        onReading(gen, rr);
+                    });
                 }
 
                 @Override
@@ -497,6 +502,16 @@ final class BlastPlayer {
 
     private void onReading(int gen, BlastVision.Reading r) {
         if (gen != generation || mode == Mode.OFF) return;
+        // window-only screenshots that keep failing to show the board: use full screenshots instead
+        boolean fromWindow = lastWasWindowShot;
+        lastWasWindowShot = false;
+        if (fromWindow) {
+            if (r == null || r.grid == null) {
+                if (++windowMisses >= 4) windowShots = false;
+            } else {
+                windowMisses = 0;
+            }
+        }
         if (hint != null && inGame) hint.setVisibility(View.VISIBLE);
         if (r == null || !r.ok()) {
             last = null;

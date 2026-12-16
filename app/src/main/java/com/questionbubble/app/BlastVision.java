@@ -660,7 +660,7 @@ public final class BlastVision {
         // whole numbers of blocks, and keep the one where the pieces read as real shapes
         List<Double> cands = sure ? new ArrayList<>() : scaleCandidates(perSlot, cell, step);
         if (knownScale > 0) cands.add(0, (double) knownScale);
-        if (cands.isEmpty()) cands.add(0.55);
+        if (cands.isEmpty()) cands.add(TYPICAL_TRAY);
         double bestErr = Double.MAX_VALUE;
         Slot[] best = new Slot[3];
         float bestScale = 0;
@@ -689,7 +689,7 @@ public final class BlastVision {
             }
             err /= Math.max(1, pieces);
             if (knownScale > 0) err += Math.abs(sc - knownScale) / knownScale * 0.5;
-            else err += Math.abs(sc - 0.55) * 0.05; // a mild nudge towards the usual tray size
+            else err += Math.abs(sc - TYPICAL_TRAY) * 0.05; // a mild nudge towards the usual tray size
             if (err < bestErr - 1e-9) {
                 bestErr = err;
                 best = tryS;
@@ -766,6 +766,9 @@ public final class BlastVision {
         if (n == 0 || hi - lo > lo * 0.06f) return 0;
         return sum / n;
     }
+
+    /** Tray block size / board cell size measured on a real phone (1080 x 2340): 53.6 / 119.5. */
+    static final double TYPICAL_TRAY = 0.45;
 
     /** Block sizes (as a fraction of a board cell) that turn some piece's box into whole blocks. */
     private static List<Double> scaleCandidates(Blob[] slots, float cell, int step) {
