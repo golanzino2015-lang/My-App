@@ -123,37 +123,36 @@ final class Prefs {
         sp(c).edit().putString("blast_pkg", pkg).apply();
     }
 
-    /** Learned finger offsets: {dx, dy for piece height 1..5, then how often each height was seen}. */
-    static float[] blastOffsets(Context c) {
-        String s = sp(c).getString("blast_offsets", "");
-        String[] p = s.split(",");
-        float[] out = new float[11];
-        if (p.length == 11) {
+    /** Learned aim corrections in rows: {dx, then dy for piece height 1..5}. Never null. */
+    static float[] blastAim(Context c) {
+        String[] p = sp(c).getString("blast_aim", "").split(",");
+        float[] out = new float[6];
+        if (p.length == 6) {
             try {
-                for (int i = 0; i < 11; i++) out[i] = Float.parseFloat(p[i]);
-                return out;
-            } catch (NumberFormatException ignored) {
+                for (int i = 0; i < 6; i++) out[i] = Math.max(-1f, Math.min(1f, Float.parseFloat(p[i])));
+            } catch (NumberFormatException e) {
+                return new float[6];
             }
         }
-        return null;
+        return out;
     }
 
-    static void setBlastOffsets(Context c, float[] o) {
-        if (o == null) {
-            sp(c).edit().remove("blast_offsets").apply();
+    static void setBlastAim(Context c, float[] a) {
+        if (a == null) {
+            sp(c).edit().remove("blast_aim").apply();
             return;
         }
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < o.length; i++) {
+        for (int i = 0; i < a.length; i++) {
             if (i > 0) sb.append(',');
-            sb.append(o[i]);
+            sb.append(a[i]);
         }
-        sp(c).edit().putString("blast_offsets", sb.toString()).apply();
+        sp(c).edit().putString("blast_aim", sb.toString()).apply();
     }
 
     /** Forget everything learned about the game's screen. */
     static void resetBlast(Context c) {
-        sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_offsets").apply();
+        sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_offsets").remove("blast_aim").apply();
     }
 
     private Prefs() {}
