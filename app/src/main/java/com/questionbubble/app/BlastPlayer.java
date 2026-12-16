@@ -32,10 +32,10 @@ import java.util.concurrent.Executors;
  * and tray (BlastVision), asks our engine for the best plan (BlastEngine), and drags the first
  * piece into place with an accessibility gesture, like a finger would. Then it looks again.
  *
- * Aiming: when you pick up a piece, the game draws it above your finger, 2 to 3 rows depending on
- * where on the board it goes. BlastAim learns the right offset for every row and column: after every
- * move we check where the piece landed and correct it, and when a piece isn't placed at all we try
- * other offsets until one works. It only ever drags while Block Blast is on screen.
+ * Dragging: when you pick up a piece, the game draws it above your finger. Every move starts the
+ * finger at the normal spot (2, 2.5 or 3 rows below the target, see liftRows), keeps it held down,
+ * looks at where the piece actually is on screen, and slides it by exactly that difference until it
+ * sits over its target. Only then does it let go. It only ever drags while Block Blast is on screen.
  */
 final class BlastPlayer {
 
@@ -69,7 +69,6 @@ final class BlastPlayer {
     private BlastVision.Reading last, hinted;
     private int fails, notPlaced, moves, lines;
     private float trayScale;
-    private BlastAim aimer; // where to put the finger, learned for every row and column
     private Pending pending;
     private boolean singleStroke;
     private long waitingSince;
@@ -111,7 +110,6 @@ final class BlastPlayer {
             lines = 0;
         }
         trayScale = Prefs.blastTrayScale(svc);
-        aimer = BlastAim.load(Prefs.blastAim(svc));
         hud.showPlaying(m == Mode.AUTO, hudActions);
         hud.status(null, "Looking at the board");
         BubbleService bs = BubbleService.instance;
@@ -134,7 +132,6 @@ final class BlastPlayer {
         pending = null;
         removeHint();
         hud.hide();
-        if (aimer != null) Prefs.setBlastAim(svc, aimer.save());
         if (trayScale > 0) Prefs.setBlastTrayScale(svc, trayScale);
         onStopped.run();
     }
@@ -656,15 +653,12 @@ final class BlastPlayer {
         }
         float cell = t.g.cell;
         if (t.seen == null) {
-            // can't see it: not picked up, or drawn off the top of the screen
+            // can't see it (not picked up yet, or the screen was mid-animation): look again
             if (++t.missing >= 3) {
                 letGo(t, false);
                 return;
             }
-            moveTo(t, t.x, t.y + 1.5f * cell, 140, true, ok -> {
-                if (ok) hold(t);
-                else cancelled(t);
-            });
+            hold(t);
             return;
         }
         t.missing = 0;
@@ -686,18 +680,13 @@ final class BlastPlayer {
     }
 
     /**
-     * Lift the finger. On target: let go right there, and remember where the finger was for next
-     * time. Otherwise: slide down to the bottom of the screen first, so the piece goes back to the
+     * Lift the finger. On target: let go right there. Otherwise: slide down to the bottom of the screen first, so the piece goes back to the
      * tray instead of landing somewhere wrong.
      */
     private void letGo(Track t, boolean onTarget) {
         int gen = t.gen;
         int settle = speed()[2];
-        BlastEngine.Move m = t.move;
         if (onTarget) {
-            float centerRow = m.row + (m.piece.h - 1) / 2f, centerCol = m.col + (m.piece.w - 1) / 2f;
-            float tx = t.g.cx(m.col + m.piece.w / 2f), ty = t.g.cy(m.row + m.piece.h / 2f);
-            aimer.aligned(centerRow, centerCol, (t.y - ty) / t.g.cell, (t.x - tx) / t.g.cell);
             moveTo(t, t.x, t.y, 60, false, ok -> {
                 if (gen == generation) again(gen, settle);
             });
@@ -730,59 +719,48 @@ final class BlastPlayer {
 
     // ------------------------------------------------------------------ aiming
 
-    /** Where to lift the finger so the piece lands at (row, col). */
+    /**
+     * How many rows below the target to put the finger at first. Block Blast draws a held piece
+     * above your finger, and how far depends on where on the board you are (measured in the game):
+     * top 2 rows: 2 rows below, rows 3-5: 2.5 rows below, bottom 3 rows: 3 rows below.
+     * centerRow is the piece's middle row, 0 = top.
+     */
+    static float liftRows(float centerRow) {
+        if (centerRow < 1.75f) return 2f;
+        if (centerRow < 4.75f) return 2.5f;
+        return 3f;
+    }
+
+    /** The normal starting spot for the finger, for a piece meant to land at (row, col). */
     private float[] aim(BlastVision.Grid g, BlastEngine.Move m) {
-        float centerRow = m.row + (m.piece.h - 1) / 2f, centerCol = m.col + (m.piece.w - 1) / 2f;
-        float tx = g.cx(m.col + m.piece.w / 2f), ty = g.cy(m.row + m.piece.h / 2f);
-        float x = tx + aimer.shiftFor(centerCol) * g.cell;
-        float y = ty + aimer.liftFor(centerRow) * g.cell;
+        float centerRow = m.row + (m.piece.h - 1) / 2f;
+        float x = g.cx(m.col + m.piece.w / 2f);
+        float y = g.cy(m.row + m.piece.h / 2f) + liftRows(centerRow) * g.cell;
         android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
         x = Math.max(2, Math.min(screen.width() - 3, x));
         y = Math.max(2, Math.min(screen.height() - 3, y));
         return new float[]{x, y};
     }
 
-    /** Compare where the piece landed with where we aimed, and learn from it. */
+    /** After a drop: count the move if the board changed; stop if pieces keep not going in. */
     private void learn(Pending p, BlastVision.Reading r) {
-        BlastEngine.Move m = p.move;
-        BlastEngine.Piece piece = m.piece;
-        float centerRow = m.row + (piece.h - 1) / 2f, centerCol = m.col + (piece.w - 1) / 2f;
-        long expected = BlastEngine.place(p.board, piece.mask << (m.row * 8 + m.col), null);
-        if (r.board == expected) {
-            aimer.landed(centerRow, centerCol, 0, 0);
-            hit(m);
+        if (r.board != p.board) {
+            hit(p.move);
             return;
         }
-        // landed somewhere else? find where, and correct by exactly that much
-        for (int row = 0; row + piece.h <= 8; row++)
-            for (int col = 0; col + piece.w <= 8; col++) {
-                long spot = piece.mask << (row * 8 + col);
-                if ((p.board & spot) != 0) continue;
-                if (BlastEngine.place(p.board, spot, null) == r.board) {
-                    aimer.landed(centerRow, centerCol, row - m.row, col - m.col);
-                    hit(m);
-                    return;
-                }
-            }
-        if (r.board == p.board) {
-            // nothing changed: dropped off the board or onto blocks. Try another offset for this spot.
-            notPlaced++;
-            if (notPlaced < 8 && aimer.missed(centerRow, centerCol)) {
-                hud.status(null, "Finding the right aim · try " + aimer.trials() + " of " + BlastAim.TRIES.length);
-            } else {
-                Prefs.setBlastAim(svc, aimer.save());
-                stop(null);
-                notifyStuck();
-            }
+        // nothing changed: the piece went back to the tray
+        if (++notPlaced >= 6) {
+            stop(null);
+            notifyStuck();
+        } else {
+            hud.status(null, "That one didn't go in · trying again");
         }
-        // anything else (misread, animation): just look again
     }
 
     private void hit(BlastEngine.Move m) {
         moves++;
         lines += m.cleared;
         notPlaced = 0;
-        if (moves % 6 == 0) Prefs.setBlastAim(svc, aimer.save());
     }
 
     private void notifyStuck() {
@@ -937,8 +915,6 @@ final class BlastPlayer {
             public void done(int[] box) {
                 if (box != null) {
                     Prefs.setBlastBox(svc, w, h, box);
-                    Prefs.setBlastAim(svc, null);
-                    aimer = new BlastAim();
                 }
                 removeSetup(box);
             }
@@ -946,7 +922,6 @@ final class BlastPlayer {
             @Override
             public void reset() {
                 Prefs.resetBlast(svc);
-                aimer = new BlastAim();
                 trayScale = 0;
                 removeSetup(null);
             }

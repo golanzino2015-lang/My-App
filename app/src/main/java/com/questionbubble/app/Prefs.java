@@ -124,16 +124,6 @@ final class Prefs {
     }
 
     /** Learned aim corrections in rows: {dx, then dy for piece height 1..5}. Never null. */
-    /** What BlastAim learned about where to put the finger (see BlastAim.save), or null. */
-    static String blastAim(Context c) {
-        return sp(c).getString("blast_aim2", null);
-    }
-
-    static void setBlastAim(Context c, String a) {
-        if (a == null) sp(c).edit().remove("blast_aim2").apply();
-        else sp(c).edit().putString("blast_aim2", a).apply();
-    }
-
     /** Forget everything learned about the game's screen. */
     static void resetBlast(Context c) {
         sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_offsets").remove("blast_aim").remove("blast_aim2").apply();

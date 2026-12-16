@@ -48,12 +48,12 @@ Requires Android 11 or newer.
   (3×3, 1×5) and how much of the piece catalog still fits.
 - **Reading the screen** (`BlastVision`) finds the 8×8 grid on its own (the 9 evenly spaced lines
   with the strongest edges), reads each cell, and reads the tray pieces cell by cell (any shape).
-- **Dragging** is watched, not guessed. The app presses on the tray piece and keeps the finger
-  down. Then it takes screenshots, finds where the game is drawing the held piece (or its landing
-  shadow), and slides the finger until the piece sits over its spot. Only then does it let go. If
-  it can't line a piece up, it slides the finger to the bottom of the screen so the piece goes back
-  to the tray instead of landing somewhere wrong. Where the finger ended up is remembered for every
-  row and column, so later drags start close and need fewer corrections.
+- **Dragging** starts at the normal spot and is then watched. The app presses on the tray piece,
+  moves the finger to 2, 2.5 or 3 rows below the target (depending on the row), and keeps it held.
+  Then it takes screenshots, finds where the game is drawing the held piece (or its landing
+  shadow), and slides the finger by exactly the difference until the piece sits over its spot.
+  Only then does it let go. If it can't line a piece up, it slides the finger to the bottom of the
+  screen so the piece goes back to the tray instead of landing somewhere wrong.
 
 Tests: `./gradlew testDebugUnitTest` runs engine self-play games and reads drawn test screens.
 
@@ -64,7 +64,6 @@ app/src/main/java/com/questionbubble/app/
   BlastEngine.java          solver: every order and position of the tray pieces
   BlastVision.java          reads the board and tray from a screenshot
   BlastPlayer.java          auto-play / hint loop: screenshot, read, solve, drag, learn the aim
-  BlastAim.java             remembers the finger offset for every board row and column
   BlastHud.java             control pill at the top while it plays
   BlastHintView.java        numbered ghost pieces showing the best moves
   BlastSetupView.java       line up the board by hand (once)
