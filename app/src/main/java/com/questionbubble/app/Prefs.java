@@ -124,35 +124,19 @@ final class Prefs {
     }
 
     /** Learned aim corrections in rows: {dx, then dy for piece height 1..5}. Never null. */
-    static float[] blastAim(Context c) {
-        String[] p = sp(c).getString("blast_aim", "").split(",");
-        float[] out = new float[6];
-        if (p.length == 6) {
-            try {
-                for (int i = 0; i < 6; i++) out[i] = Math.max(-1f, Math.min(1f, Float.parseFloat(p[i])));
-            } catch (NumberFormatException e) {
-                return new float[6];
-            }
-        }
-        return out;
+    /** What BlastAim learned about where to put the finger (see BlastAim.save), or null. */
+    static String blastAim(Context c) {
+        return sp(c).getString("blast_aim2", null);
     }
 
-    static void setBlastAim(Context c, float[] a) {
-        if (a == null) {
-            sp(c).edit().remove("blast_aim").apply();
-            return;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < a.length; i++) {
-            if (i > 0) sb.append(',');
-            sb.append(a[i]);
-        }
-        sp(c).edit().putString("blast_aim", sb.toString()).apply();
+    static void setBlastAim(Context c, String a) {
+        if (a == null) sp(c).edit().remove("blast_aim2").apply();
+        else sp(c).edit().putString("blast_aim2", a).apply();
     }
 
     /** Forget everything learned about the game's screen. */
     static void resetBlast(Context c) {
-        sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_offsets").remove("blast_aim").apply();
+        sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_offsets").remove("blast_aim").remove("blast_aim2").apply();
     }
 
     private Prefs() {}

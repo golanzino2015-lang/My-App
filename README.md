@@ -48,8 +48,10 @@ Requires Android 11 or newer.
   (3×3, 1×5) and how much of the piece catalog still fits.
 - **Reading the screen** (`BlastVision`) finds the 8×8 grid on its own (the 9 evenly spaced lines
   with the strongest edges), reads each cell, and reads the tray pieces cell by cell (any shape).
-- **Aiming** learns by itself. The game draws a held piece above your finger, so after each move
-  the app checks where the piece landed and corrects its aim.
+- **Aiming** learns by itself, separately for every row and column. The game draws a held piece
+  2 to 3 rows above your finger. After each move the app checks where the piece landed and
+  corrects the aim for that spot; if a piece isn't placed at all, it tries other offsets (up to
+  2 rows up or down, 1 column sideways, nearest first) until one works, and remembers it.
 
 Tests: `./gradlew testDebugUnitTest` runs engine self-play games and reads drawn test screens.
 
@@ -60,6 +62,7 @@ app/src/main/java/com/questionbubble/app/
   BlastEngine.java          solver: every order and position of the tray pieces
   BlastVision.java          reads the board and tray from a screenshot
   BlastPlayer.java          auto-play / hint loop: screenshot, read, solve, drag, learn the aim
+  BlastAim.java             learns the finger offset for every board row and column
   BlastHud.java             control pill at the top while it plays
   BlastHintView.java        numbered ghost pieces showing the best moves
   BlastSetupView.java       line up the board by hand (once)
