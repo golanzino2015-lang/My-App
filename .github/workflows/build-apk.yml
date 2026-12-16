@@ -16,6 +16,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle   # reuse downloaded libraries between builds (Maven Central rate-limits)
 
       - name: Build APK
         run: |
