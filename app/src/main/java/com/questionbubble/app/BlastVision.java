@@ -142,6 +142,191 @@ public final class BlastVision {
         return c & 0xFF;
     }
 
+    // ------------------------------------------------------------------ the piece being dragged
+
+    /** Colour change that counts as "something is drawn here now". */
+    static final int HELD_CHANGE = 48;
+
+    /**
+     * Finds the piece the finger is holding, by comparing a screenshot taken while dragging (cur)
+     * with one taken before it was picked up (ref).
+     *
+     * The screen is cut into board-sized cells, also past the board's edges, and each cell is
+     * checked at 10 x 10 points: has the colour there changed? Cells that already had a block are
+     * skipped (the game recolours rows it is about to clear), and so are the tray slot the piece came
+     * from and anything above skipAbove (our own control pill). The biggest connected patch of
+     * changed cells is the held piece (plus the game's landing preview, which sits right under it).
+     * Its centre of mass gives a first guess; then the piece's shape is slid around that guess, a
+     * fiftieth of a cell at a time, to where its edges best match the changed points, so cells we
+     * couldn't look at don't pull the answer off.
+     *
+     * @param shape the held piece's cells (bit row * 8 + col), or 0 to skip the shape fit
+     * @return {row, column of the piece's centre of mass, how many cells it covers}, in board cells
+     *         from the board's top-left corner (row 0.5 = the middle of the top row), or null if it
+     *         can't be seen.
+     */
+    static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape) {
+        float c = g.cell;
+        if (c < 4) return null;
+        final int r0 = -7, r1 = 15, c0 = -4, c1 = 12, rows = r1 - r0, cols = c1 - c0, sub = HELD_SUB;
+        final int sw = cols * sub;
+        // per point: 0 = can't look here, 1 = unchanged, 2 = changed
+        byte[] pt = new byte[rows * sub * sw];
+        float[] cov = new float[rows * cols];
+        float pad = c * 0.3f, st = c / sub;
+        for (int rr = r0; rr < r1; rr++)
+            for (int cc = c0; cc < c1; cc++) {
+                float x = g.x0 + cc * c, y = g.y0 + rr * c;
+                if (x < 0 || y < skipAbove || x + c > w || y + c > h) continue;
+                if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && (refBoard >>> (rr * 8 + cc) & 1L) != 0) continue;
+                if (from != null && x < from.right + pad && x + c > from.left - pad
+                        && y < from.bottom + pad && y + c > from.top - pad) continue;
+                int changed = 0;
+                for (int i = 0; i < sub; i++) {
+                    int py = (int) (y + (i + 0.5f) * st);
+                    int row = ((rr - r0) * sub + i) * sw + (cc - c0) * sub;
+                    for (int j = 0; j < sub; j++) {
+                        int k = py * w + (int) (x + (j + 0.5f) * st);
+                        boolean ch = dist(ref[k], cur[k]) > HELD_CHANGE;
+                        pt[row + j] = (byte) (ch ? 2 : 1);
+                        if (ch) changed++;
+                    }
+                }
+                float f = changed / (float) (sub * sub);
+                if (f >= 0.15f) cov[(rr - r0) * cols + (cc - c0)] = f;
+            }
+        // biggest connected patch of changed cells (touching at sides or corners)
+        int[] label = new int[rows * cols];
+        int[] stack = new int[rows * cols];
+        int best = 0, next = 0;
+        float bestMass = 0;
+        for (int start = 0; start < cov.length; start++) {
+            if (cov[start] == 0 || label[start] != 0) continue;
+            int id = ++next, top = 0;
+            float mass = 0;
+            stack[top++] = start;
+            label[start] = id;
+            while (top > 0) {
+                int k = stack[--top];
+                mass += cov[k];
+                int kr = k / cols, kc = k % cols;
+                for (int dr = -1; dr <= 1; dr++)
+                    for (int dc = -1; dc <= 1; dc++) {
+                        int nr = kr + dr, nc = kc + dc;
+                        if (nr < 0 || nc < 0 || nr >= rows || nc >= cols) continue;
+                        int q = nr * cols + nc;
+                        if (cov[q] == 0 || label[q] != 0) continue;
+                        label[q] = id;
+                        stack[top++] = q;
+                    }
+            }
+            if (mass > bestMass) {
+                bestMass = mass;
+                best = id;
+            }
+        }
+        if (best == 0 || bestMass < 0.6f) return null;
+        // centre of the changed points in that patch
+        double sr = 0, sc = 0;
+        int cnt = 0;
+        for (int k = 0; k < cov.length; k++) {
+            if (label[k] != best) continue;
+            int kr = k / cols, kc = k % cols;
+            for (int i = 0; i < sub; i++)
+                for (int j = 0; j < sub; j++)
+                    if (pt[(kr * sub + i) * sw + kc * sub + j] == 2) {
+                        sr += kr + (i + 0.5) / sub;
+                        sc += kc + (j + 0.5) / sub;
+                        cnt++;
+                    }
+        }
+        float cr = (float) (sr / cnt) + r0, ccol = (float) (sc / cnt) + c0;
+        if (shape == 0) return new float[]{cr, ccol, bestMass};
+
+        // slide the shape around the first guess and keep the best match
+        int pn = Long.bitCount(shape), ph = 0, pw = 0;
+        float mr = 0, mc = 0;
+        for (int b = 0; b < 64; b++)
+            if ((shape >>> b & 1L) != 0) {
+                mr += b / 8 + 0.5f;
+                mc += b % 8 + 0.5f;
+                ph = Math.max(ph, b / 8 + 1);
+                pw = Math.max(pw, b % 8 + 1);
+            }
+        mr /= pn;
+        mc /= pn;
+        float bestR = cr - mr, bestC = ccol - mc;
+        // one fixed window of points for every candidate, big enough for the whole search
+        int wr0 = Math.max(0, ((int) Math.floor(bestR) - 3 - r0) * sub), wr1 = Math.min(rows * sub, ((int) Math.floor(bestR) + ph + 3 - r0) * sub);
+        int wc0 = Math.max(0, ((int) Math.floor(bestC) - 3 - c0) * sub), wc1 = Math.min(sw, ((int) Math.floor(bestC) + pw + 3 - c0) * sub);
+        int[] win = {wr0, wr1, wc0, wc1};
+        long bestErr = fitError(bestR - r0, bestC - c0, shape, pt, sw, sub, win);
+        // coarse: +-1.5 cells in eighths; fine: +-0.125 in fiftieths, averaging equally good spots
+        float aroundR = bestR, aroundC = bestC;
+        for (float dr = -1.5f; dr <= 1.5001f; dr += 0.125f)
+            for (float dc = -1.5f; dc <= 1.5001f; dc += 0.125f) {
+                long e = fitError(aroundR + dr - r0, aroundC + dc - c0, shape, pt, sw, sub, win);
+                if (e < bestErr) {
+                    bestErr = e;
+                    bestR = aroundR + dr;
+                    bestC = aroundC + dc;
+                }
+            }
+        aroundR = bestR;
+        aroundC = bestC;
+        double sumR = 0, sumC = 0;
+        int ties = 0;
+        for (float dr = -0.12f; dr <= 0.1201f; dr += 0.02f)
+            for (float dc = -0.12f; dc <= 0.1201f; dc += 0.02f) {
+                long e = fitError(aroundR + dr - r0, aroundC + dc - c0, shape, pt, sw, sub, win);
+                if (e < bestErr) {
+                    bestErr = e;
+                    sumR = sumC = 0;
+                    ties = 0;
+                }
+                if (e == bestErr) {
+                    sumR += aroundR + dr;
+                    sumC += aroundC + dc;
+                    ties++;
+                }
+            }
+        if (ties > 0) {
+            bestR = (float) (sumR / ties);
+            bestC = (float) (sumC / ties);
+        }
+        return new float[]{bestR + mr, bestC + mc, bestMass};
+    }
+
+    /** Points checked per cell side when looking for the held piece. */
+    static final int HELD_SUB = 10;
+
+    /**
+     * How many points in the window disagree with a piece whose top-left is at (r, c) (in cells,
+     * counted from the scanned area's corner): changed but outside the piece, or inside but unchanged.
+     */
+    private static long fitError(float r, float c, long shape, byte[] pt, int sw, int sub, int[] win) {
+        long err = 0;
+        for (int i = win[0]; i < win[1]; i++) {
+            float py = (i + 0.5f) / sub - r;
+            int a = py < 0 ? -1 : (int) py;
+            int base = i * sw;
+            for (int j = win[2]; j < win[3]; j++) {
+                byte v = pt[base + j];
+                if (v == 0) continue;
+                boolean inside = false;
+                if (a >= 0 && a < 8) {
+                    float px = (j + 0.5f) / sub - c;
+                    if (px >= 0) {
+                        int b = (int) px;
+                        inside = b < 8 && (shape >>> (a * 8 + b) & 1L) != 0;
+                    }
+                }
+                if (inside != (v == 2)) err++;
+            }
+        }
+        return err;
+    }
+
     static int lum(int c) {
         return (red(c) * 299 + green(c) * 587 + blue(c) * 114) / 1000;
     }

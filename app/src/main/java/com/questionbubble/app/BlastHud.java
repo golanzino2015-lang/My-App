@@ -216,6 +216,14 @@ final class BlastHud {
         root.animate().alpha(1f).translationY(0).setDuration(320).setInterpolator(Theme.DECELERATE).start();
     }
 
+    /** Bottom edge of the pill on screen, in pixels (0 when it isn't showing). */
+    int bottomOnScreen() {
+        if (root == null || !root.isAttachedToWindow()) return 0;
+        int[] at = new int[2];
+        root.getLocationOnScreen(at);
+        return at[1] + root.getHeight();
+    }
+
     private void safeRemove(View v) {
         try {
             wm.removeView(v);

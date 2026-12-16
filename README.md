@@ -48,37 +48,9 @@ Requires Android 11 or newer.
   (3×3, 1×5) and how much of the piece catalog still fits.
 - **Reading the screen** (`BlastVision`) finds the 8×8 grid on its own (the 9 evenly spaced lines
   with the strongest edges), reads each cell, and reads the tray pieces cell by cell (any shape).
-- **Aiming** learns by itself, separately for every row and column. The game draws a held piece
-  2 to 3 rows above your finger. After each move the app checks where the piece landed and
-  corrects the aim for that spot; if a piece isn't placed at all, it tries other offsets (up to
-  2 rows up or down, 1 column sideways, nearest first) until one works, and remembers it.
-
-Tests: `./gradlew testDebugUnitTest` runs engine self-play games and reads drawn test screens.
-
-## Code layout
-
-```
-app/src/main/java/com/questionbubble/app/
-  BlastEngine.java          solver: every order and position of the tray pieces
-  BlastVision.java          reads the board and tray from a screenshot
-  BlastPlayer.java          auto-play / hint loop: screenshot, read, solve, drag, learn the aim
-  BlastAim.java             learns the finger offset for every board row and column
-  BlastHud.java             control pill at the top while it plays
-  BlastHintView.java        numbered ghost pieces showing the best moves
-  BlastSetupView.java       line up the board by hand (once)
-  BubbleService.java        accessibility service: the bubble, its menu, auto-play
-  FloatingBubble.java       orb window: drag, spring, fling, snapping, idle dim
-  DismissTarget.java        drop-to-hide target
-  MenuPopover.java          the menu that grows out of the orb
-  Island.java               top-of-screen message pill
-  OrbRenderer.java/OrbView  the animated orb
-  OnboardingActivity.java   first-launch flow
-  MainActivity.java         home and settings
-  Sheet.java / Sheets.java  bottom sheets (theme, help)
-  Theme.java / Fonts.java   colors, Inter type scale, motion, helpers
-  Palette.java              color themes
-  PillButton, ToggleView, SegmentedView, Spinner, CheckView, Snack, Rows
-  Prefs.java                settings storage
-```
-
-Typeface: **Inter** (bundled, SIL Open Font License, see `FONT_LICENSE_Inter.txt`).
+- **Dragging** is watched, not guessed. The app presses on the tray piece and keeps the finger
+  down. Then it takes screenshots, finds where the game is drawing the held piece (or its landing
+  shadow), and slides the finger until the piece sits over its spot. Only then does it let go. If
+  it can't line a piece up, it slides the finger to the bottom of the screen so the piece goes back
+  to the tray instead of landing somewhere wrong. Where the finger ended up is remembered for every
+  row and column, so later drags start close and need fewer corrections.

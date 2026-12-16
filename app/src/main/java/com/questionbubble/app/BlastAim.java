@@ -98,6 +98,18 @@ final class BlastAim {
     }
 
     /**
+     * We watched the held piece and moved it onto its spot: the finger was lift rows below and
+     * shift columns beside the spot's middle. Remember that as the starting point for next time.
+     */
+    void aligned(float centerRow, float centerCol, float lift, float shift) {
+        int i = index(centerRow), j = index(centerCol);
+        this.lift[i] = clamp(lift, MIN_LIFT, MAX_LIFT);
+        this.shift[j] = clamp(shift, -MAX_SHIFT, MAX_SHIFT);
+        searchRow = searchCol = -1;
+        trial = 0;
+    }
+
+    /**
      * The piece wasn't placed. Moves on to the next offset to try for this spot.
      *
      * @return false when every offset was tried; the spot's old values are put back.

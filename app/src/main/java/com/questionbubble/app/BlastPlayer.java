@@ -64,7 +64,8 @@ final class BlastPlayer {
     private String foreground;
     private boolean inGame = true;
     private long lastShot;
-    private int[] pixels;
+    private int[] pixels, trackPixels;
+    private int shotW, shotH;
     private BlastVision.Reading last, hinted;
     private int fails, notPlaced, moves, lines;
     private float trayScale;
@@ -345,23 +346,16 @@ final class BlastPlayer {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult result) {
                     BlastVision.Reading r = null;
-                    int w = 0, h = 0;
-                    HardwareBuffer hb = result.getHardwareBuffer();
-                    try {
-                        Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
-                        Bitmap soft = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
-                        if (hw != null) hw.recycle();
-                        if (soft != null) {
-                            w = soft.getWidth();
-                            h = soft.getHeight();
-                            if (pixels == null || pixels.length != w * h) pixels = new int[w * h];
-                            soft.getPixels(pixels, 0, w, 0, 0, w, h);
-                            soft.recycle();
-                            r = new BlastVision(pixels, w, h).read(Prefs.blastBox(svc, w, h), trayScale);
+                    int[] size = new int[2];
+                    int[] px = toPixels(result, pixels, size);
+                    if (px != null) {
+                        pixels = px;
+                        shotW = size[0];
+                        shotH = size[1];
+                        try {
+                            r = new BlastVision(px, size[0], size[1]).read(Prefs.blastBox(svc, size[0], size[1]), trayScale);
+                        } catch (Exception ignored) {
                         }
-                    } catch (Exception ignored) {
-                    } finally {
-                        hb.close();
                     }
                     BlastVision.Reading rr = r;
                     main.post(() -> onReading(gen, rr));
@@ -378,6 +372,28 @@ final class BlastPlayer {
             });
         } catch (Exception e) {
             again(gen, 800);
+        }
+    }
+
+    /** Copies a screenshot into an ARGB pixel array (reusing buf when it fits); size gets {w, h}. */
+    private static int[] toPixels(AccessibilityService.ScreenshotResult result, int[] buf, int[] size) {
+        HardwareBuffer hb = result.getHardwareBuffer();
+        try {
+            Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+            Bitmap soft = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
+            if (hw != null) hw.recycle();
+            if (soft == null) return null;
+            int w = soft.getWidth(), h = soft.getHeight();
+            if (buf == null || buf.length != w * h) buf = new int[w * h];
+            soft.getPixels(buf, 0, w, 0, 0, w, h);
+            soft.recycle();
+            size[0] = w;
+            size[1] = h;
+            return buf;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            hb.close();
         }
     }
 
@@ -466,14 +482,238 @@ final class BlastPlayer {
         p.board = r.board;
         p.move = m;
         pending = p;
+        int[] sp = speed();
+        if (!singleStroke && pixels != null && pixels.length == shotW * shotH) {
+            // watch the piece while holding it and line it up before letting go
+            track(gen, r, m, s, to);
+            return;
+        }
         hud.status(null, "Move " + (moves + 1) + (lines > 0 ? " · " + lines + (lines == 1 ? " line" : " lines") + " cleared" : "")
                 + (plan.complete ? "" : " · last pieces that fit"));
-        int[] sp = speed();
         drag(s.centerX(), s.centerY(), to[0], to[1], sp[0], sp[1], ok -> {
             if (gen != generation) return;
             if (!ok) pending = null;
             again(gen, sp[2]);
         });
+    }
+
+    // ------------------------------------------------------------------ lining the piece up
+
+    /** A drag where the finger stays down while we look at where the game draws the piece. */
+    private final class Track {
+        int gen;
+        BlastVision.Grid g;
+        BlastEngine.Move move;
+        BlastVision.Slot slot;
+        int[] ref;
+        int w, h, skipAbove;
+        long board;
+        float targetRow, targetCol; // the piece's centre of mass when it's right, in board cells
+        float x, y;                 // where the finger is
+        GestureDescription.StrokeDescription stroke;
+        boolean shotWaiting, shotReady, shotFailed;
+        float[] seen;
+        int steps, missing, holds, wiggle = 1;
+    }
+
+    /** Most corrections before giving up on lining up a piece. */
+    private static final int MAX_STEPS = 8;
+    /** Close enough to let go: under a quarter of a cell off (the game snaps to the nearest cell). */
+    private static final float ALIGNED = 0.25f;
+
+    private void track(int gen, BlastVision.Reading r, BlastEngine.Move m, BlastVision.Slot s, float[] start) {
+        Track t = new Track();
+        t.gen = gen;
+        t.g = r.grid;
+        t.move = m;
+        t.slot = s;
+        t.ref = pixels.clone();
+        t.w = shotW;
+        t.h = shotH;
+        t.board = r.board;
+        t.skipAbove = hud.bottomOnScreen();
+        // the finder measures the piece's centre of mass, so compare with the same point of the target
+        float sr = 0, sc = 0;
+        int n = 0;
+        for (int b = 0; b < 64; b++)
+            if ((m.piece.mask >>> b & 1L) != 0) {
+                sr += b / 8 + 0.5f;
+                sc += b % 8 + 0.5f;
+                n++;
+            }
+        t.targetRow = m.row + (n > 0 ? sr / n : m.piece.h / 2f);
+        t.targetCol = m.col + (n > 0 ? sc / n : m.piece.w / 2f);
+        hud.status(null, "Move " + (moves + 1) + " · lining it up");
+        int[] sp = speed();
+        Path a = new Path();
+        a.moveTo(s.centerX(), s.centerY());
+        a.lineTo(s.centerX(), s.centerY() + 2);
+        t.x = s.centerX();
+        t.y = s.centerY() + 2;
+        t.stroke = new GestureDescription.StrokeDescription(a, 0, sp[0], true);
+        dispatch(t.stroke, ok -> {
+            if (!ok) {
+                // this phone can't keep a finger down between gestures: use plain drags
+                singleStroke = true;
+                pending = null;
+                if (gen == generation) again(gen, sp[2]);
+                return;
+            }
+            moveTo(t, start[0], start[1], sp[1], true, ok2 -> {
+                if (ok2) hold(t);
+                else cancelled(t);
+            });
+        });
+    }
+
+    /** Slide the held finger to (nx, ny). */
+    private void moveTo(Track t, float nx, float ny, int ms, boolean keepDown, Done done) {
+        android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
+        nx = Math.max(2, Math.min(screen.width() - 3, nx));
+        ny = Math.max(2, Math.min(screen.height() - 3, ny));
+        if (Math.abs(nx - t.x) < 1 && Math.abs(ny - t.y) < 1) nx = t.x + (t.wiggle = -t.wiggle);
+        Path p = new Path();
+        p.moveTo(t.x, t.y);
+        p.lineTo(nx, ny);
+        t.x = nx;
+        t.y = ny;
+        try {
+            t.stroke = t.stroke.continueStroke(p, 0, ms, keepDown);
+        } catch (Exception e) {
+            done.run(false);
+            return;
+        }
+        dispatch(t.stroke, done);
+    }
+
+    /** Keep the finger still for a moment while a screenshot is taken. */
+    private void hold(Track t) {
+        if (t.gen != generation || mode == Mode.OFF) {
+            letGo(t, false);
+            return;
+        }
+        if (++t.holds > 40) {
+            letGo(t, false);
+            return;
+        }
+        if (!t.shotWaiting && !t.shotReady) shoot(t);
+        moveTo(t, t.x, t.y, 380, true, ok -> {
+            if (!ok) cancelled(t);
+            else if (t.shotReady) decide(t);
+            else hold(t);
+        });
+    }
+
+    private void shoot(Track t) {
+        t.shotWaiting = true;
+        long wait = Math.max(90, lastShot + 360 - SystemClock.uptimeMillis());
+        main.postDelayed(() -> {
+            lastShot = SystemClock.uptimeMillis();
+            try {
+                svc.takeScreenshot(Display.DEFAULT_DISPLAY, work, new AccessibilityService.TakeScreenshotCallback() {
+                    @Override
+                    public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                        int[] size = new int[2];
+                        int[] cur = toPixels(result, trackPixels, size);
+                        float[] seen = null;
+                        boolean failed = cur == null || size[0] != t.w || size[1] != t.h;
+                        if (!failed) {
+                            trackPixels = cur;
+                            seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove, t.move.piece.mask);
+                        }
+                        float[] s2 = seen;
+                        main.post(() -> shot(t, s2, failed));
+                    }
+
+                    @Override
+                    public void onFailure(int errorCode) {
+                        main.post(() -> shot(t, null, true));
+                    }
+                });
+            } catch (Exception e) {
+                shot(t, null, true);
+            }
+        }, wait);
+    }
+
+    private void shot(Track t, float[] seen, boolean failed) {
+        t.shotWaiting = false;
+        t.shotReady = true;
+        t.shotFailed = failed;
+        t.seen = seen;
+    }
+
+    /** Look at where the piece is and move it closer, or let go. */
+    private void decide(Track t) {
+        t.shotReady = false;
+        if (t.gen != generation || mode == Mode.OFF) {
+            letGo(t, false);
+            return;
+        }
+        if (t.shotFailed) {
+            hold(t);
+            return;
+        }
+        float cell = t.g.cell;
+        if (t.seen == null) {
+            // can't see it: not picked up, or drawn off the top of the screen
+            if (++t.missing >= 3) {
+                letGo(t, false);
+                return;
+            }
+            moveTo(t, t.x, t.y + 1.5f * cell, 140, true, ok -> {
+                if (ok) hold(t);
+                else cancelled(t);
+            });
+            return;
+        }
+        t.missing = 0;
+        float er = t.seen[0] - t.targetRow, ec = t.seen[1] - t.targetCol;
+        t.steps++;
+        if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED) {
+            letGo(t, true);
+            return;
+        }
+        if (t.steps >= MAX_STEPS) {
+            letGo(t, Math.abs(er) < 0.5f && Math.abs(ec) < 0.5f);
+            return;
+        }
+        hud.status(null, "Move " + (moves + 1) + " · lining it up (" + t.steps + ")");
+        moveTo(t, t.x - ec * cell, t.y - er * cell, 140, true, ok -> {
+            if (ok) hold(t);
+            else cancelled(t);
+        });
+    }
+
+    /**
+     * Lift the finger. On target: let go right there, and remember where the finger was for next
+     * time. Otherwise: slide down to the bottom of the screen first, so the piece goes back to the
+     * tray instead of landing somewhere wrong.
+     */
+    private void letGo(Track t, boolean onTarget) {
+        int gen = t.gen;
+        int settle = speed()[2];
+        BlastEngine.Move m = t.move;
+        if (onTarget) {
+            float centerRow = m.row + (m.piece.h - 1) / 2f, centerCol = m.col + (m.piece.w - 1) / 2f;
+            float tx = t.g.cx(m.col + m.piece.w / 2f), ty = t.g.cy(m.row + m.piece.h / 2f);
+            aimer.aligned(centerRow, centerCol, (t.y - ty) / t.g.cell, (t.x - tx) / t.g.cell);
+            moveTo(t, t.x, t.y, 60, false, ok -> {
+                if (gen == generation) again(gen, settle);
+            });
+            return;
+        }
+        android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
+        moveTo(t, t.slot.centerX(), screen.height() - 3, 220, false, ok -> {
+            if (gen == generation) again(gen, settle);
+        });
+    }
+
+    /** The phone cancelled the gesture (you touched the screen, a popup, ...): just look again. */
+    private void cancelled(Track t) {
+        if (t.gen != generation) return;
+        pending = null;
+        again(t.gen, speed()[2]);
     }
 
     /** {hold before moving, move time, wait after dropping} in ms. */
@@ -527,7 +767,7 @@ final class BlastPlayer {
         if (r.board == p.board) {
             // nothing changed: dropped off the board or onto blocks. Try another offset for this spot.
             notPlaced++;
-            if (aimer.missed(centerRow, centerCol)) {
+            if (notPlaced < 8 && aimer.missed(centerRow, centerCol)) {
                 hud.status(null, "Finding the right aim · try " + aimer.trials() + " of " + BlastAim.TRIES.length);
             } else {
                 Prefs.setBlastAim(svc, aimer.save());
