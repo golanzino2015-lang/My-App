@@ -40,6 +40,8 @@ jobs:
             --notes "Latest build of Blast Bot: Block Blast auto-play and hints. Install, then turn Blast Bot on in Accessibility settings." \
             --target "${{ github.sha }}"
           gh release upload block-blast My-App-BlockBlast.apk --clobber
+          gh release edit block-blast --title "Blast Bot" \
+            --notes "Latest build of Blast Bot: Block Blast auto-play and hints. Install, then turn Blast Bot on in Accessibility settings."
 
       - name: Unit tests (Block Blast engine and screen reader)
         run: ./gradlew testDebugUnitTest --no-daemon
