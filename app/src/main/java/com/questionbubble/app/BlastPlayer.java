@@ -84,7 +84,7 @@ final class BlastPlayer {
     /** The board found last time (left, top, right, bottom), so the next read skips the whole-screen search. */
     private volatile int[] gridBox;
     private volatile int gridW, gridH;
-    /** Moves in a row whose calculated drag was right the first time: after 2, drags aren't checked any more. */
+    /** 0: drag straight there by calculation. -1: the last set went wrong, so check the next first drag. */
     private int trusted;
     private BlastRecorder recorder;     // bug-report recording, when turned on in Settings
     private BlastDragModel drag = new BlastDragModel(); // how the game moves a held piece (measured)
@@ -100,11 +100,10 @@ final class BlastPlayer {
         int count = 1;      // pieces placed one after another before the board is looked at again
         int cleared;        // lines those pieces should clear
         int slots;          // tray slots they came from (bit per slot)
+        long placed;        // the cells the pieces were put on
         boolean firstLook;  // checked, and it was already right at the first look
     }
 
-    /** Right-first-time moves in a row before the drag is trusted without checking. */
-    private static final int TRUST_AFTER = 2;
 
     BlastPlayer(AccessibilityService svc, WindowManager wm, Runnable onStopped) {
         this.svc = svc;
@@ -602,12 +601,12 @@ final class BlastPlayer {
     private BlastVision.Reading settle(BlastVision.Reading r) {
         BlastVision.Reading pick = null;
         r.at = SystemClock.uptimeMillis();
-        if (landedAsPlanned(r)) pick = r;
-        else for (BlastVision.Reading o : recent) if (r.sameAs(o) && r.at - o.at >= SETTLED_MS) pick = r;
+        if (asPlanned(r)) pick = r;
+        else for (BlastVision.Reading o : recent) if (r.sameAs(o) && r.at - o.at >= settledMs()) pick = r;
         if (pick == null) {
             recent.addLast(r);
-            while (recent.size() > 5) recent.removeFirst();
-            if (++unsettled >= 4) pick = BlastVision.consensus(new ArrayList<>(recent));
+            while (recent.size() > 6) recent.removeFirst();
+            if (++unsettled >= 6) pick = BlastVision.consensus(new ArrayList<>(recent));
         }
         if (pick == null) return null;
         recent.clear();
@@ -616,18 +615,56 @@ final class BlastPlayer {
         return pick;
     }
 
-    private boolean landedAsPlanned(BlastVision.Reading r) {
+    private long settledMs() {
+        return feed() != null ? 40 : SETTLED_MS;
+    }
+
+    /**
+     * Right after a set: the board is already known (it's what the moves make), so don't wait for
+     * it. If the screen shows that board, or that board with the cleared lines still fading out,
+     * take it as that board straight away. Then it only takes the tray being readable: the pieces
+     * that weren't used still there, or the new pieces read the same in two frames in a row
+     * (same shapes, same spots, so they've stopped sliding in).
+     */
+    private boolean asPlanned(BlastVision.Reading r) {
         Pending p = pending;
         BlastVision.Reading before = prevStable;
-        if (p == null || before == null || r.board != p.move.after) return false;
-        for (int i = 0; i < 3; i++) {
-            if ((p.slots >> i & 1) != 0) {
-                if (r.slots[i] != null) return false;
-                continue;
+        if (p == null || before == null) return false;
+        long after = p.move.after;
+        long cleared = (p.board | p.placed) & ~after;   // cells of the lines the set cleared
+        long extra = r.board & ~after, missing = after & ~r.board;
+        if (missing != 0 || (extra & ~cleared) != 0) return false;
+        boolean refill = true;
+        for (int i = 0; i < 3; i++) if ((p.slots >> i & 1) == 0 && before.slots[i] != null) refill = false;
+        if (!refill) {
+            for (int i = 0; i < 3; i++) {
+                if ((p.slots >> i & 1) != 0) {
+                    if (r.slots[i] != null) return false;
+                    continue;
+                }
+                BlastVision.Slot a = before.slots[i], b = r.slots[i];
+                if ((a == null) != (b == null)) return false;
+                if (a != null && !a.piece.sameShape(b.piece)) return false;
             }
-            BlastVision.Slot a = before.slots[i], b = r.slots[i];
-            if ((a == null) != (b == null)) return false; // the tray is refilling: wait for it to settle
-            if (a != null && !a.piece.sameShape(b.piece)) return false;
+        } else {
+            if (r.pieceCount() < 3) return false; // new pieces still coming in
+            boolean still = false;
+            for (BlastVision.Reading o : recent) if (sameTray(r, o) && r.at - o.at >= 15) still = true;
+            if (!still) return false;
+        }
+        r.board = after;
+        return true;
+    }
+
+    /** Same pieces in the same spots (within a few pixels). */
+    private static boolean sameTray(BlastVision.Reading a, BlastVision.Reading b) {
+        for (int i = 0; i < 3; i++) {
+            BlastVision.Slot x = a.slots[i], y = b.slots[i];
+            if ((x == null) != (y == null)) return false;
+            if (x == null) continue;
+            if (!x.piece.sameShape(y.piece)) return false;
+            if (Math.abs(x.left - y.left) > 3 || Math.abs(x.top - y.top) > 3 || Math.abs(x.right - y.right) > 3
+                    || Math.abs(x.bottom - y.bottom) > 3) return false;
         }
         return true;
     }
@@ -784,11 +821,12 @@ final class BlastPlayer {
             chainDone++;
             main.postDelayed(() -> {
                 if (gen == generation && mode == Mode.AUTO) play(gen, chainFrom, next, true, true);
-            }, Math.max(90, delay));
+            }, feed() != null ? 70 : Math.max(90, delay));
             return;
         }
         chain = null;
-        again(gen, delay);
+        // the board is already known: start reading the new pieces right away
+        again(gen, feed() != null ? 0 : delay);
     }
 
     private void play(int gen, BlastVision.Reading r, BlastEngine.Move m, boolean chained, boolean complete) {
@@ -809,13 +847,15 @@ final class BlastPlayer {
             p.cleared += m.cleared;
             p.move = m;
             p.slots |= 1 << m.slot;
+            p.placed |= m.piece.mask << (m.row * 8 + m.col);
         } else {
             p = new Pending();
             p.board = r.board;
             p.move = m;
             p.cleared = m.cleared;
             p.slots = 1 << m.slot;
-            p.trusted = drag.measured && trusted >= TRUST_AFTER;
+            p.placed = m.piece.mask << (m.row * 8 + m.col);
+            p.trusted = drag.measured && trusted >= 0;
             pending = p;
         }
         int[] sp = speed();
@@ -1331,7 +1371,7 @@ final class BlastPlayer {
 
     /** Time to leave between looks at the screen. */
     private long gap() {
-        return feed() != null ? 30 : SHOT_GAP;
+        return feed() != null ? 8 : SHOT_GAP; // the feed: about one 120 Hz frame
     }
 
     /** {hold before moving, move time, wait after dropping} in ms. */
@@ -1401,15 +1441,14 @@ final class BlastPlayer {
         }
         if (r.board != p.board) {
             if (r.board == p.move.after) {
-                if (p.trusted || p.firstLook) trusted++;
-                else trusted = 0;
+                trusted = 0;
             } else {
-                trusted = 0; // landed somewhere else: check the next drags again
+                trusted = -1; // landed somewhere else: check the next first drag again
             }
             hit(p);
             return;
         }
-        trusted = 0;
+        trusted = -1; // nothing changed: check the next first drag again
         // nothing changed: the piece went back to the tray
         if (++notPlaced >= 6) {
             stop(null);

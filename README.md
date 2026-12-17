@@ -73,9 +73,12 @@ Requires Android 11 or newer.
   waiting for two screenshots in a row to agree exactly, a reading counts when it matches any of
   the last few; after 4 that never agree, it plays what most of them say, cell by cell and piece
   by piece.
-- **No waiting between pieces**: once the drag is measured, the other pieces of the set are placed
-  straight after the first, all worked out from one look at the board. The board is checked once
-  after the whole set.
+- **No waiting between pieces**: once the drag is measured, every piece is dragged straight to its
+  spot by calculation, and the whole set goes in back to back from one look at the board.
+- **No waiting after a set**: the board after the set is already known (it's what the moves make),
+  so the bot takes it as soon as the screen shows it, even while cleared lines are still fading
+  out, and only waits for the new pieces to stop sliding in (same shapes in the same spots in two
+  frames). If the screen doesn't match, it reads the board normally and checks the next first drag.
 - **Fast screen reading** (`ScreenFeed`): when auto-play starts, Android asks once to let Blast Bot
   capture the screen (like a screen recorder). With that, it gets a fresh frame whenever the screen
   changes instead of about 3 screenshots a second, so it reads new pieces and follows the held
