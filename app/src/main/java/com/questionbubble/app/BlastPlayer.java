@@ -145,7 +145,12 @@ final class BlastPlayer {
         recorder = Prefs.blastRecord(svc) && m == Mode.AUTO ? new BlastRecorder(svc) : null;
         if (recorder != null) {
             android.graphics.Rect scr = wm.getMaximumWindowMetrics().getBounds();
-            recorder.line("Blast Bot recording · screen " + scr.width() + "x" + scr.height()
+            String ver = "?";
+            try {
+                ver = svc.getPackageManager().getPackageInfo(svc.getPackageName(), 0).versionName;
+            } catch (Exception ignored) {
+            }
+            recorder.line("Blast Bot " + ver + " recording · screen " + scr.width() + "x" + scr.height()
                     + " · Android " + android.os.Build.VERSION.SDK_INT + " · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
                     + " · speed " + Prefs.blastSpeed(svc) + " · drag: " + drag);
         }
@@ -1088,7 +1093,8 @@ final class BlastPlayer {
             t.rec.line(String.format(Locale.US, "  -> off by %.2f rows, %.2f cols | drag now: %s", er, ec, drag));
         if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED) {
             Prefs.setBlastDrag(svc, drag.save());
-            if (t.steps == 1 && pending != null) pending.firstLook = true;
+            // only a clearly-right first look counts towards trusting drags without checking
+            if (t.steps == 1 && pending != null && Math.abs(er) < 0.3f && Math.abs(ec) < 0.3f) pending.firstLook = true;
             letGo(t, true);
             return;
         }

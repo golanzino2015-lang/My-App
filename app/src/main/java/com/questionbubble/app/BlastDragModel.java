@@ -101,8 +101,9 @@ final class BlastDragModel {
     void refine(float fx, float fy, float px, float py, float f0x, float f0y, float p0x, float p0y, float cell) {
         float lx = (px - p0x - kx * (fx - f0x)) / cell, ly = (py - p0y - ky * (fy - f0y)) / cell;
         if (Math.abs(lx - liftX) > 3 || Math.abs(ly - liftY) > 3) return; // a bad look, not a drift
-        liftX += 0.5f * (lx - liftX);
-        liftY += 0.5f * (ly - liftY);
+        // gently: one look is off by about 0.1-0.2 of a cell either way (measured on a real phone)
+        liftX += 0.3f * (lx - liftX);
+        liftY += 0.3f * (ly - liftY);
     }
 
     /** Also correct k from two looks in the same press (finger moved, piece moved). */
