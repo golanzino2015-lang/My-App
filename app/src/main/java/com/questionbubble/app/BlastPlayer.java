@@ -32,10 +32,11 @@ import java.util.concurrent.Executors;
  * and tray (BlastVision), asks our engine for the best plan (BlastEngine), and drags the first
  * piece into place with an accessibility gesture, like a finger would. Then it looks again.
  *
- * Dragging: when you pick up a piece, the game draws it above your finger. Every move starts the
- * finger at the normal spot (2, 2.5 or 3 rows below the target, see liftRows), keeps it held down,
- * looks at where the piece actually is on screen, and slides it by exactly that difference until it
- * sits over its target. Only then does it let go. It only ever drags while Block Blast is on screen.
+ * Dragging: when you pick up a piece, the game draws it above your finger. Each move presses on the
+ * tray piece, slides the finger to a set number of rows below the target (2.7, 2.5 or 3, see
+ * BlastDrag) and lets go; the game snaps the piece to the nearest cells. (A mode that watches the
+ * held piece and lines it up is still here, off: WATCH_DRAG.) It only drags while Block Blast is on
+ * screen.
  */
 final class BlastPlayer {
 
@@ -627,7 +628,7 @@ final class BlastPlayer {
         p.move = m;
         pending = p;
         int[] sp = speed();
-        if (!singleStroke && pixels != null && pixels.length == shotW * shotH) {
+        if (WATCH_DRAG && !singleStroke && pixels != null && pixels.length == shotW * shotH) {
             // watch the piece while holding it and line it up before letting go
             track(gen, r, m, s, to);
             return;
@@ -635,6 +636,21 @@ final class BlastPlayer {
         hud.status(null, "Move " + (moves + 1) + (lines > 0 ? " · " + lines + (lines == 1 ? " line" : " lines") + " cleared" : "")
                 + (plan.complete ? "" : " · last pieces that fit"));
         float[] grab = grabPoint(s, m.piece);
+        if (recorder != null && recorder.wanted()) {
+            BlastRecorder rec = recorder;
+            rec.startMove(m.piece.name + " (" + m.piece.w + "x" + m.piece.h + ") from tray slot " + m.slot
+                    + " to row " + m.row + " col " + m.col
+                    + String.format(Locale.US, " | grid x0=%.1f y0=%.1f cell=%.1f | press %.0f,%.0f | let go at %.0f,%.0f (%.1f rows below)",
+                    r.grid.x0, r.grid.y0, r.grid.cell, grab[0], grab[1], to[0], to[1], BlastDrag.liftRows(m)));
+            lastRec = rec;
+            if (pixels != null && pixels.length == shotW * shotH) {
+                int[] ref = pixels.clone();
+                int w = shotW, h = shotH, n = rec.move();
+                BlastVision.Grid g = r.grid;
+                work.execute(() -> rec.frame(String.format(Locale.US, "m%02d_0_before.jpg", n), ref, w, h, g, m,
+                        Float.NaN, Float.NaN, Float.NaN, Float.NaN, to[0], to[1]));
+            }
+        }
         drag(grab[0], grab[1], to[0], to[1], sp[0], sp[1], ok -> {
             if (gen != generation) return;
             if (!ok) pending = null;
@@ -708,7 +724,7 @@ final class BlastPlayer {
                     + " to row " + m.row + " col " + m.col
                     + String.format(Locale.US, " | grid x0=%.1f y0=%.1f cell=%.1f | slot box %d,%d-%d,%d | press %.0f,%.0f | first finger spot %.0f,%.0f (lift %.1f rows)",
                     t.g.x0, t.g.y0, t.g.cell, s.left, s.top, s.right, s.bottom, grab[0], grab[1], start[0], start[1],
-                    liftRows(m.row + (m.piece.h - 1) / 2f))
+                    BlastDrag.liftRows(m))
                     + String.format(Locale.US, " | piece colour %06X", t.color & 0xFFFFFF));
             int[] ref = t.ref;
             String name = String.format(Locale.US, "m%02d_0_before.jpg", rec.move());
@@ -847,7 +863,7 @@ final class BlastPlayer {
         BlastVision.Grid g = t.g;
         float fingerRow = (t.y - g.y0) / g.cell, fingerCol = (t.x - g.x0) / g.cell;
         BlastEngine.Piece p = t.move.piece;
-        float lift = Float.isNaN(t.lift) ? liftRows(t.move.row + (p.h - 1) / 2f) : t.lift;
+        float lift = Float.isNaN(t.lift) ? BlastDrag.liftRows(t.move) : t.lift;
         float side = Float.isNaN(t.lift) ? 0 : t.side;
         // finger sits under the box's middle: box top = finger - lift - h/2
         return new float[]{fingerRow - lift - p.h / 2f + t.massRow, fingerCol - side - p.w / 2f + t.massCol};
@@ -1017,23 +1033,13 @@ final class BlastPlayer {
 
     // ------------------------------------------------------------------ aiming
 
-    /**
-     * How many rows below the target to put the finger at first. Block Blast draws a held piece
-     * above your finger, and how far depends on where on the board you are (measured in the game):
-     * top 2 rows: 2 rows below, rows 3-5: 2.5 rows below, bottom 3 rows: 3 rows below.
-     * centerRow is the piece's middle row, 0 = top.
-     */
-    static float liftRows(float centerRow) {
-        if (centerRow < 1.75f) return 2f;
-        if (centerRow < 4.75f) return 2.5f;
-        return 3f;
-    }
+    /** Watch the held piece and line it up before letting go (off: drags use set offsets). */
+    private static final boolean WATCH_DRAG = false;
 
-    /** The normal starting spot for the finger, for a piece meant to land at (row, col). */
+    /** Where to let go: under the middle of the target spot, the right number of rows below it. */
     private float[] aim(BlastVision.Grid g, BlastEngine.Move m) {
-        float centerRow = m.row + (m.piece.h - 1) / 2f;
         float x = g.cx(m.col + m.piece.w / 2f);
-        float y = g.cy(m.row + m.piece.h / 2f) + liftRows(centerRow) * g.cell;
+        float y = g.cy(m.row + m.piece.h / 2f) + BlastDrag.liftRows(m) * g.cell;
         android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
         x = Math.max(2, Math.min(screen.width() - 3, x));
         y = Math.max(2, Math.min(screen.height() - 3, y));
