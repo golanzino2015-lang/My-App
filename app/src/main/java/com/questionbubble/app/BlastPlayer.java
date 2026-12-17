@@ -127,6 +127,11 @@ final class BlastPlayer {
         boolean wasOff = mode == Mode.OFF;
         mode = m;
         current = m;
+        if (m == Mode.AUTO) {
+            // fast screen reading: Android asks you once each time auto-play starts
+            if (wasOff) ScreenFeed.declined = false;
+            ScreenFeed.request(svc);
+        }
         generation++;
         forget();
         hinted = null;
@@ -186,6 +191,8 @@ final class BlastPlayer {
             }
         }
         pending = null;
+        chain = null;
+        ScreenFeed.stopAll(svc);
         removeHint();
         hud.hide();
 
@@ -367,7 +374,7 @@ final class BlastPlayer {
         }
         boolean hideHint = hint != null && hint.getVisibility() == View.VISIBLE && !useWindowShots();
         if (hideHint) hint.setVisibility(View.INVISIBLE);
-        long wait = Math.max(0, lastShot + SHOT_GAP - SystemClock.uptimeMillis());
+        long wait = Math.max(0, lastShot + gap() - SystemClock.uptimeMillis());
         main.postDelayed(() -> capture(gen), Math.max(wait, hideHint ? 70 : 0));
     }
 
@@ -470,6 +477,32 @@ final class BlastPlayer {
 
     private void capture(int gen) {
         if (gen != generation || mode == Mode.OFF) return;
+        ScreenFeed f = feed();
+        if (f != null) {
+            lastShot = SystemClock.uptimeMillis();
+            work.execute(() -> {
+                int[] size = new int[2];
+                int[] px = f.frame(pixels, size);
+                BlastVision.Reading r = null;
+                if (px != null) {
+                    pixels = px;
+                    shotW = size[0];
+                    shotH = size[1];
+                    try {
+                        r = new BlastVision(px, size[0], size[1]).read(boxFor(size[0], size[1]), trayScale, scaleSure);
+                        remember(r, size[0], size[1]);
+                    } catch (Exception ignored) {
+                    }
+                }
+                BlastVision.Reading rr = r;
+                boolean none = px == null;
+                main.post(() -> {
+                    if (none) again(gen, 60); // no frame yet: the feed is just starting
+                    else onReading(gen, rr);
+                });
+            });
+            return;
+        }
         if (useWindowShots() && captureWindow(gen)) return;
         if (hint != null && hint.getVisibility() == View.VISIBLE) {
             // full screenshots would include the highlight: hide it for a moment
@@ -549,6 +582,9 @@ final class BlastPlayer {
     private final ArrayDeque<BlastVision.Reading> recent = new ArrayDeque<>();
     private int unsettled;
 
+    /** Two matching readings must be at least this far apart (with the live feed they can be a frame apart). */
+    private static final long SETTLED_MS = 150;
+
     private void forget() {
         last = null;
         recent.clear();
@@ -565,8 +601,9 @@ final class BlastPlayer {
      */
     private BlastVision.Reading settle(BlastVision.Reading r) {
         BlastVision.Reading pick = null;
+        r.at = SystemClock.uptimeMillis();
         if (landedAsPlanned(r)) pick = r;
-        else for (BlastVision.Reading o : recent) if (r.sameAs(o)) pick = r;
+        else for (BlastVision.Reading o : recent) if (r.sameAs(o) && r.at - o.at >= SETTLED_MS) pick = r;
         if (pick == null) {
             recent.addLast(r);
             while (recent.size() > 5) recent.removeFirst();
@@ -1000,7 +1037,7 @@ final class BlastPlayer {
             return;
         }
         if (!t.shotWaiting && !t.shotReady) shoot(t);
-        moveTo(t, t.x, t.y, 100, true, ok -> {
+        moveTo(t, t.x, t.y, feed() != null ? 50 : 100, true, ok -> {
             if (!ok) cancelled(t);
             else if (t.shotReady) decide(t);
             else hold(t);
@@ -1009,6 +1046,15 @@ final class BlastPlayer {
 
     private void shoot(Track t) {
         t.shotWaiting = true;
+        ScreenFeed f = feed();
+        if (f != null) {
+            // a frame or two for the game to draw the piece where the finger is now
+            main.postDelayed(() -> work.execute(() -> {
+                int[] size = new int[2];
+                lookAtHeld(t, f.frame(trackPixels, size), size);
+            }), 60);
+            return;
+        }
         long wait = Math.max(60, lastShot + SHOT_GAP - SystemClock.uptimeMillis());
         main.postDelayed(() -> {
             lastShot = SystemClock.uptimeMillis();
@@ -1017,27 +1063,7 @@ final class BlastPlayer {
                     @Override
                     public void onSuccess(AccessibilityService.ScreenshotResult result) {
                         int[] size = new int[2];
-                        int[] cur = toPixels(result, trackPixels, size, t.w, t.h);
-                        float[] seen = null;
-                        boolean failed = cur == null || size[0] != t.w || size[1] != t.h;
-                        if (!failed) {
-                            trackPixels = cur;
-                            float[] exp = expected(t);
-                            seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove,
-                                    t.move.piece.mask, exp[0], exp[1], t.color,
-                                    drag.measured || t.samples.size() >= 2 ? BlastVision.HELD_RADIUS : 6f);
-                            if (t.rec != null) {
-                                t.frames++;
-                                float fx = t.x, fy = t.y;
-                                t.rec.line(String.format(Locale.US, "  shot %d: finger %.0f,%.0f | expected piece centre row %.2f col %.2f | seen %s",
-                                        t.frames, fx, fy, exp[0], exp[1],
-                                        seen == null ? "NOTHING" : String.format(Locale.US, "row %.2f col %.2f (patch %.1f cells)", seen[0], seen[1], seen[2])));
-                                t.rec.frame(String.format(Locale.US, "m%02d_%d.jpg", t.rec.move(), t.frames), cur, t.w, t.h, t.g, t.move,
-                                        exp[0], exp[1], seen == null ? Float.NaN : seen[0], seen == null ? Float.NaN : seen[1], fx, fy);
-                            }
-                        }
-                        float[] s2 = seen;
-                        main.post(() -> shot(t, s2, failed));
+                        lookAtHeld(t, toPixels(result, trackPixels, size, t.w, t.h), size);
                     }
 
                     @Override
@@ -1050,6 +1076,30 @@ final class BlastPlayer {
                 shot(t, null, true);
             }
         }, wait);
+    }
+
+    /** Find the held piece in a fresh look at the screen (on the worker thread). */
+    private void lookAtHeld(Track t, int[] cur, int[] size) {
+        float[] seen = null;
+        boolean failed = cur == null || size[0] != t.w || size[1] != t.h;
+        if (!failed) {
+            trackPixels = cur;
+            float[] exp = expected(t);
+            seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove,
+                    t.move.piece.mask, exp[0], exp[1], t.color,
+                    drag.measured || t.samples.size() >= 2 ? BlastVision.HELD_RADIUS : 6f);
+            if (t.rec != null) {
+                t.frames++;
+                float fx = t.x, fy = t.y;
+                t.rec.line(String.format(Locale.US, "  shot %d: finger %.0f,%.0f | expected piece centre row %.2f col %.2f | seen %s",
+                        t.frames, fx, fy, exp[0], exp[1],
+                        seen == null ? "NOTHING" : String.format(Locale.US, "row %.2f col %.2f (patch %.1f cells)", seen[0], seen[1], seen[2])));
+                t.rec.frame(String.format(Locale.US, "m%02d_%d.jpg", t.rec.move(), t.frames), cur, t.w, t.h, t.g, t.move,
+                        exp[0], exp[1], seen == null ? Float.NaN : seen[0], seen == null ? Float.NaN : seen[1], fx, fy);
+            }
+        }
+        float[] s2 = seen;
+        main.post(() -> shot(t, s2, failed));
     }
 
     /**
@@ -1273,6 +1323,16 @@ final class BlastPlayer {
 
     /** Android allows one screenshot about every 333 ms. */
     private static final long SHOT_GAP = 340;
+
+    /** The live screen feed, when it's running and useful (auto-play only: the guide's highlight would be in it). */
+    private ScreenFeed feed() {
+        return mode == Mode.AUTO ? ScreenFeed.get() : null;
+    }
+
+    /** Time to leave between looks at the screen. */
+    private long gap() {
+        return feed() != null ? 30 : SHOT_GAP;
+    }
 
     /** {hold before moving, move time, wait after dropping} in ms. */
     private int[] speed() {

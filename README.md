@@ -76,6 +76,10 @@ Requires Android 11 or newer.
 - **No waiting between pieces**: once the drag is measured, the other pieces of the set are placed
   straight after the first, all worked out from one look at the board. The board is checked once
   after the whole set.
+- **Fast screen reading** (`ScreenFeed`): when auto-play starts, Android asks once to let Blast Bot
+  capture the screen (like a screen recorder). With that, it gets a fresh frame whenever the screen
+  changes instead of about 3 screenshots a second, so it reads new pieces and follows the held
+  piece much sooner. It stops when auto-play stops. If you say no, it uses screenshots as before.
 - **Speed**: the board position is remembered between screenshots, so it isn't searched for again,
   and a single screenshot is enough after a move when it shows exactly the board that move should
   make. Android allows about 3 screenshots a second, so waits are kept to that. The measurement is saved, refined after every move, and cleared by

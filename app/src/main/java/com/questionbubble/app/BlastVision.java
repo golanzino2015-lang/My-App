@@ -79,6 +79,8 @@ public final class BlastVision {
         /** Tray block size divided by board cell size (remember it between screens). */
         public float trayScale;
         public String problem;
+        /** When it was read (uptime ms), set by the player. */
+        public long at;
 
         public boolean ok() {
             return problem == null && grid != null;
