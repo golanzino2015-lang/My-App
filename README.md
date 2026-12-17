@@ -59,11 +59,16 @@ Requires Android 11 or newer.
   (3×3, 1×5) and how much of the piece catalog still fits.
 - **Reading the screen** (`BlastVision`) finds the 8×8 grid on its own (the 9 evenly spaced lines
   with the strongest edges), reads each cell, and reads the tray pieces cell by cell (any shape).
-- **Dragging** uses set offsets. The app presses on a block of the tray piece, slides the finger
-  under the middle of the target spot, and lets go. The finger goes 2.7 rows below the target for
-  the top 2 rows, for pieces against the left or right edge, and for big pieces (4 or more wide,
-  like a 1 x 4 horizontal, or 6 or more blocks); otherwise 2.5 rows below for rows 3-5 and 3 rows
-  for the bottom rows. The game snaps the dropped piece to the nearest cells.
+- **Dragging** (`BlastDragModel`) is measured on the phone, not guessed. The game draws the held
+  piece above the finger and can move it faster than the finger, so the app models each axis as
+  `piece = rest + lift + k * (finger - press)`. On the first move it presses on a block of the tray
+  piece, holds it at 3 test spots, finds the held piece each time by its own colour (ignoring the
+  dark landing shadow), and fits `k` and `lift`. After that every move is calculated: it slides
+  the finger to where the piece should land, checks where the held piece really is, corrects by
+  the difference divided by `k`, and lets go once it is within 0.2 of a cell (the game snaps to the
+  nearest cells). The measurement is saved, refined after every move, and cleared by
+  "Reset board setup". If it can't see the held piece it puts the piece back in the tray instead
+  of dropping it somewhere random.
 
 Tests: `./gradlew testDebugUnitTest` runs engine self-play games and reads drawn test screens.
 

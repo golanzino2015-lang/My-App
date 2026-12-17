@@ -222,6 +222,12 @@ public final class BlastVision {
      */
     static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape,
                             float expRow, float expCol, int color) {
+        return findHeld(ref, cur, w, h, g, refBoard, from, skipAbove, shape, expRow, expCol, color, HELD_RADIUS);
+    }
+
+    /** @param radius how far (cells) from the expected spot the piece may be */
+    static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape,
+                            float expRow, float expCol, int color, float radius) {
         float c = g.cell;
         if (c < 4) return null;
         // the board plus a margin: far enough for a piece being lined up, not down into the ads
@@ -294,7 +300,7 @@ public final class BlastVision {
                 best = id;
             }
         }
-        if (best == 0 || bestMass < 0.6f || (near && bestDist > HELD_RADIUS)) return null;
+        if (best == 0 || bestMass < 0.6f || (near && bestDist > radius)) return null;
         // centre of the changed points in that patch
         double sr = 0, sc = 0;
         int cnt = 0;

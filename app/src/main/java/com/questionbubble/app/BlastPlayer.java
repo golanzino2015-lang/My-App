@@ -20,6 +20,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -80,6 +81,7 @@ final class BlastPlayer {
     private boolean scaleSure;          // trayScale was measured from a real placement
     private BlastVision.Reading prevStable;
     private BlastRecorder recorder;     // bug-report recording, when turned on in Settings
+    private BlastDragModel drag = new BlastDragModel(); // how the game moves a held piece (measured)
     private Pending pending;
     private BlastRecorder lastRec;      // the recorder of the move whose result we're waiting for
     private boolean singleStroke;
@@ -126,12 +128,13 @@ final class BlastPlayer {
         scaleSure = Prefs.blastTraySure(svc);
         trayScale = scaleSure ? Prefs.blastTrayScale(svc) : 0;
         prevStable = null;
+        drag = BlastDragModel.load(Prefs.blastDrag(svc));
         recorder = Prefs.blastRecord(svc) && m == Mode.AUTO ? new BlastRecorder(svc) : null;
         if (recorder != null) {
             android.graphics.Rect scr = wm.getMaximumWindowMetrics().getBounds();
             recorder.line("Blast Bot recording · screen " + scr.width() + "x" + scr.height()
                     + " · Android " + android.os.Build.VERSION.SDK_INT + " · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
-                    + " · speed " + Prefs.blastSpeed(svc));
+                    + " · speed " + Prefs.blastSpeed(svc) + " · drag: " + drag);
         }
         hud.showPlaying(m == Mode.AUTO, hudActions);
         hud.status(null, "Looking at the board");
@@ -622,7 +625,7 @@ final class BlastPlayer {
             again(gen, 400);
             return;
         }
-        float[] to = aim(r.grid, m);
+        float[] to = aim(r.grid, m, s);
         Pending p = new Pending();
         p.board = r.board;
         p.move = m;
@@ -671,7 +674,11 @@ final class BlastPlayer {
         long board;
         float targetRow, targetCol; // the piece's centre of mass when it's right, in board cells
         float massRow, massCol;     // centre of mass inside the piece's own box
-        float lift = Float.NaN, side; // seen: how far the piece's middle is above / beside the finger, in cells
+        float f0x, f0y, p0x, p0y;   // where the finger pressed, and the piece's centre of mass in the tray (pixels)
+        boolean measuring;          // visiting test spots to measure the game's drag
+        int spot;                   // which test spot
+        List<BlastDragModel.Sample> samples = new ArrayList<>();
+        BlastDragModel.Sample lastAim;
         float x, y;                 // where the finger is
         GestureDescription.StrokeDescription stroke;
         boolean shotWaiting, shotReady, shotFailed;
@@ -683,12 +690,15 @@ final class BlastPlayer {
     }
 
     /** Most corrections before giving up on lining up a piece. */
-    private static final int MAX_STEPS = 8;
+    private static final int MAX_STEPS = 5;
     /**
      * Close enough to let go: the held piece within a fifth of a cell of its spot. The game rounds
      * the held piece's position to the nearest cell (seen on real screenshots), so this lands right.
      */
     private static final float ALIGNED = 0.2f;
+
+    /** Test spots for measuring the drag, relative to the press: up, then up-left and up-right. */
+    private static final float[][] TEST_SPOTS = {{0, -3f}, {-1.5f, -4.5f}, {1.5f, -4.5f}};
 
     private void track(int gen, BlastVision.Reading r, BlastEngine.Move m, BlastVision.Slot s, float[] start) {
         Track t = new Track();
@@ -715,9 +725,17 @@ final class BlastPlayer {
         t.massCol = n > 0 ? sc / n : m.piece.w / 2f;
         t.targetRow = m.row + t.massRow;
         t.targetCol = m.col + t.massCol;
-        hud.status(null, "Move " + (moves + 1) + " · lining it up");
         int[] sp = speed();
         float[] grab = grabPoint(s, m.piece);
+        float[] rest = restPoint(s, m.piece);
+        t.f0x = grab[0];
+        t.f0y = grab[1];
+        t.p0x = rest[0];
+        t.p0y = rest[1];
+        t.measuring = !drag.measured;
+        if (!t.measuring) start = drag.fingerFor(t.g.cx(t.targetCol), t.g.cy(t.targetRow), t.f0x, t.f0y, t.p0x, t.p0y, t.g.cell);
+        else start = testSpot(t, 0);
+        hud.status(null, "Move " + (moves + 1) + (t.measuring ? " · measuring how the game drags (1/" + TEST_SPOTS.length + ")" : " · placing"));
         if (recorder != null && recorder.wanted()) {
             BlastRecorder rec = t.rec = recorder;
             rec.startMove(m.piece.name + " (" + m.piece.w + "x" + m.piece.h + ") from tray slot " + m.slot
@@ -725,11 +743,13 @@ final class BlastPlayer {
                     + String.format(Locale.US, " | grid x0=%.1f y0=%.1f cell=%.1f | slot box %d,%d-%d,%d | press %.0f,%.0f | first finger spot %.0f,%.0f (lift %.1f rows)",
                     t.g.x0, t.g.y0, t.g.cell, s.left, s.top, s.right, s.bottom, grab[0], grab[1], start[0], start[1],
                     BlastDrag.liftRows(m))
-                    + String.format(Locale.US, " | piece colour %06X", t.color & 0xFFFFFF));
+                    + String.format(Locale.US, " | piece colour %06X | piece in tray at %.0f,%.0f", t.color & 0xFFFFFF, t.p0x, t.p0y)
+                    + (t.measuring ? " | MEASURING the drag first" : " | drag model: " + drag));
             int[] ref = t.ref;
             String name = String.format(Locale.US, "m%02d_0_before.jpg", rec.move());
             work.execute(() -> rec.frame(name, ref, t.w, t.h, t.g, m, Float.NaN, Float.NaN, Float.NaN, Float.NaN, grab[0], grab[1]));
         }
+        final float[] first = start;
         Path a = new Path();
         a.moveTo(grab[0], grab[1]);
         a.lineTo(grab[0], grab[1] + 2);
@@ -745,11 +765,36 @@ final class BlastPlayer {
                 if (gen == generation) again(gen, sp[2]);
                 return;
             }
-            moveTo(t, start[0], start[1], sp[1], true, ok2 -> {
+            moveTo(t, first[0], first[1], sp[1], true, ok2 -> {
                 if (ok2) hold(t);
                 else cancelled(t);
             });
         });
+    }
+
+    /** Finger position for test spot i (pixels), kept on screen. */
+    private float[] testSpot(Track t, int i) {
+        float c = t.g.cell;
+        android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
+        float x = t.f0x + TEST_SPOTS[i][0] * c, y = t.f0y + TEST_SPOTS[i][1] * c;
+        x = Math.max(c, Math.min(screen.width() - c, x));
+        return new float[]{x, y};
+    }
+
+    /** A tray piece's centre of mass while it sits in the tray (pixels). */
+    static float[] restPoint(BlastVision.Slot s, BlastEngine.Piece p) {
+        float bw = (s.right - s.left) / (float) p.w, bh = (s.bottom - s.top) / (float) p.h;
+        float sr = 0, sc = 0;
+        int n = 0;
+        for (int r = 0; r < p.h; r++)
+            for (int c = 0; c < p.w; c++)
+                if (p.filled(r, c)) {
+                    sr += r + 0.5f;
+                    sc += c + 0.5f;
+                    n++;
+                }
+        if (n == 0) return new float[]{s.centerX(), s.centerY()};
+        return new float[]{s.left + sc / n * bw, s.top + sr / n * bh};
     }
 
     /**
@@ -828,7 +873,8 @@ final class BlastPlayer {
                             trackPixels = cur;
                             float[] exp = expected(t);
                             seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove,
-                                    t.move.piece.mask, exp[0], exp[1], t.color);
+                                    t.move.piece.mask, exp[0], exp[1], t.color,
+                                    drag.measured || t.samples.size() >= 2 ? BlastVision.HELD_RADIUS : 6f);
                             if (t.rec != null) {
                                 t.frames++;
                                 float fx = t.x, fy = t.y;
@@ -856,17 +902,35 @@ final class BlastPlayer {
     }
 
     /**
-     * Where the held piece's centre of mass should be on screen right now, in board cells: above the
-     * finger by the normal lift at first, then by however far it was actually seen above it.
+     * Where the held piece's centre of mass should be on screen right now, in board cells: from the
+     * measured drag, or while measuring, from the looks so far (or the usual lift, moving 1:1).
      */
     private float[] expected(Track t) {
         BlastVision.Grid g = t.g;
-        float fingerRow = (t.y - g.y0) / g.cell, fingerCol = (t.x - g.x0) / g.cell;
-        BlastEngine.Piece p = t.move.piece;
-        float lift = Float.isNaN(t.lift) ? BlastDrag.liftRows(t.move) : t.lift;
-        float side = Float.isNaN(t.lift) ? 0 : t.side;
-        // finger sits under the box's middle: box top = finger - lift - h/2
-        return new float[]{fingerRow - lift - p.h / 2f + t.massRow, fingerCol - side - p.w / 2f + t.massCol};
+        BlastDragModel m = drag;
+        if (!m.measured && t.samples.size() >= 2) {
+            BlastDragModel trial = new BlastDragModel();
+            // two looks: k from how far the piece moved for how far the finger moved, where it moved
+            BlastDragModel.Sample a = t.samples.get(0), b = t.samples.get(t.samples.size() - 1);
+            if (Math.abs(b.fy - a.fy) > 40) trial.ky = Math.max(BlastDragModel.K_MIN, Math.min(BlastDragModel.K_MAX, (b.py - a.py) / (b.fy - a.fy)));
+            if (Math.abs(b.fx - a.fx) > 40) trial.kx = Math.max(BlastDragModel.K_MIN, Math.min(BlastDragModel.K_MAX, (b.px - a.px) / (b.fx - a.fx)));
+            trial.liftX = (a.px - t.p0x - trial.kx * (a.fx - t.f0x)) / g.cell;
+            trial.liftY = (a.py - t.p0y - trial.ky * (a.fy - t.f0y)) / g.cell;
+            m = trial;
+        } else if (!m.measured && t.samples.size() == 1) {
+            BlastDragModel.Sample a = t.samples.get(0);
+            BlastDragModel trial = new BlastDragModel();
+            trial.liftX = (a.px - t.p0x - (a.fx - t.f0x)) / g.cell;
+            trial.liftY = (a.py - t.p0y - (a.fy - t.f0y)) / g.cell;
+            m = trial;
+        } else if (!m.measured) {
+            // nothing seen yet: the usual lift above the finger
+            BlastEngine.Piece p = t.move.piece;
+            float fingerRow = (t.y - g.y0) / g.cell, fingerCol = (t.x - g.x0) / g.cell;
+            return new float[]{fingerRow - BlastDrag.liftRows(t.move) - p.h / 2f + t.massRow, fingerCol - p.w / 2f + t.massCol};
+        }
+        float[] px = m.pieceFor(t.x, t.y, t.f0x, t.f0y, t.p0x, t.p0y, g.cell);
+        return new float[]{(px[1] - g.y0) / g.cell, (px[0] - g.x0) / g.cell};
     }
 
     private void shot(Track t, float[] seen, boolean failed) {
@@ -898,16 +962,47 @@ final class BlastPlayer {
             return;
         }
         t.missing = 0;
-        // remember how the piece sits relative to the finger, to know where to look next time
-        BlastEngine.Piece p = t.move.piece;
-        t.lift = (t.y - t.g.y0) / cell - (t.seen[0] - t.massRow + p.h / 2f);
-        t.side = (t.x - t.g.x0) / cell - (t.seen[1] - t.massCol + p.w / 2f);
+        BlastDragModel.Sample look = new BlastDragModel.Sample(t.x, t.y, t.g.cx(t.seen[1]), t.g.cy(t.seen[0]));
+        if (t.measuring) {
+            // measuring: note where the piece was for this test spot, then the next one
+            t.samples.add(look);
+            if (t.rec != null)
+                t.rec.line(String.format(Locale.US, "  test spot %d: finger %.0f,%.0f -> piece %.0f,%.0f", t.spot + 1, look.fx, look.fy, look.px, look.py));
+            if (++t.spot < TEST_SPOTS.length) {
+                hud.status(null, "Move " + (moves + 1) + " · measuring how the game drags (" + (t.spot + 1) + "/" + TEST_SPOTS.length + ")");
+                float[] f = testSpot(t, t.spot);
+                moveTo(t, f[0], f[1], 220, true, ok -> {
+                    if (ok) hold(t);
+                    else cancelled(t);
+                });
+                return;
+            }
+            boolean ok = drag.fit(t.samples, t.f0x, t.f0y, t.p0x, t.p0y, cell);
+            if (t.rec != null) t.rec.line("  measured: " + (ok ? drag.toString() : "NOT believable, trying again next move"));
+            if (!ok) {
+                letGo(t, false);
+                return;
+            }
+            Prefs.setBlastDrag(svc, drag.save());
+            t.measuring = false;
+            float[] f = drag.fingerFor(t.g.cx(t.targetCol), t.g.cy(t.targetRow), t.f0x, t.f0y, t.p0x, t.p0y, cell);
+            hud.status(null, "Move " + (moves + 1) + " · placing");
+            moveTo(t, f[0], f[1], 220, true, done -> {
+                if (done) hold(t);
+                else cancelled(t);
+            });
+            return;
+        }
+        // placing: how far is the held piece from its spot?
         float er = t.seen[0] - t.targetRow, ec = t.seen[1] - t.targetCol;
+        if (t.lastAim != null) drag.refineK(t.lastAim, look);
+        drag.refine(look.fx, look.fy, look.px, look.py, t.f0x, t.f0y, t.p0x, t.p0y, cell);
+        t.lastAim = look;
         t.steps++;
         if (t.rec != null)
-            t.rec.line(String.format(Locale.US, "  -> off by %.2f rows, %.2f cols (piece sits %.2f rows above, %.2f cols beside the finger)",
-                    er, ec, t.lift, t.side));
+            t.rec.line(String.format(Locale.US, "  -> off by %.2f rows, %.2f cols | drag now: %s", er, ec, drag));
         if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED) {
+            Prefs.setBlastDrag(svc, drag.save());
             letGo(t, true);
             return;
         }
@@ -916,7 +1011,9 @@ final class BlastPlayer {
             return;
         }
         hud.status(null, "Move " + (moves + 1) + " · lining it up (" + t.steps + ")");
-        moveTo(t, t.x - ec * cell, t.y - er * cell, 140, true, ok -> {
+        // move the finger by what moves the piece that far (the game moves it k times the finger)
+        float[] d = drag.fingerMove(-ec * cell, -er * cell);
+        moveTo(t, t.x + d[0], t.y + d[1], 140, true, ok -> {
             if (ok) hold(t);
             else cancelled(t);
         });
@@ -1033,13 +1130,31 @@ final class BlastPlayer {
 
     // ------------------------------------------------------------------ aiming
 
-    /** Watch the held piece and line it up before letting go (off: drags use set offsets). */
-    private static final boolean WATCH_DRAG = false;
+    /** Measure the game's drag, then place by it and check the held piece before letting go. */
+    private static final boolean WATCH_DRAG = true;
 
-    /** Where to let go: under the middle of the target spot, the right number of rows below it. */
-    private float[] aim(BlastVision.Grid g, BlastEngine.Move m) {
+    /**
+     * Where to let go for a plain drag (phones that can't hold a finger down between steps): from the
+     * measured drag if there is one, else the set number of rows below the middle of the target.
+     */
+    private float[] aim(BlastVision.Grid g, BlastEngine.Move m, BlastVision.Slot s) {
         float x = g.cx(m.col + m.piece.w / 2f);
         float y = g.cy(m.row + m.piece.h / 2f) + BlastDrag.liftRows(m) * g.cell;
+        if (drag.measured && s != null) {
+            float[] grab = grabPoint(s, m.piece), rest = restPoint(s, m.piece);
+            float mr = 0, mc = 0;
+            int n = 0;
+            for (int r = 0; r < m.piece.h; r++)
+                for (int c = 0; c < m.piece.w; c++)
+                    if (m.piece.filled(r, c)) {
+                        mr += r + 0.5f;
+                        mc += c + 0.5f;
+                        n++;
+                    }
+            float[] f = drag.fingerFor(g.cx(m.col + mc / n), g.cy(m.row + mr / n), grab[0], grab[1], rest[0], rest[1], g.cell);
+            x = f[0];
+            y = f[1];
+        }
         android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
         x = Math.max(2, Math.min(screen.width() - 3, x));
         y = Math.max(2, Math.min(screen.height() - 3, y));
