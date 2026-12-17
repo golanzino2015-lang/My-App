@@ -700,6 +700,17 @@ final class BlastPlayer {
         return r;
     }
 
+    private void remember(BlastVision.Reading r, int w, int h) {
+        if (r != null && r.ok() && r.grid != null) {
+            BlastVision.Grid g = r.grid;
+            gridW = w;
+            gridH = h;
+            gridBox = new int[]{Math.round(g.x0), Math.round(g.y0), Math.round(g.x0 + 8 * g.cell), Math.round(g.y0 + 8 * g.cell)};
+        } else if (r == null || r.grid == null) {
+            gridBox = null; // look over the whole screen again next time
+        }
+    }
+
     /** A real board: on the screen and at least nearly half its width. */
     private static boolean sane(BlastVision.Grid g, int w, int h) {
         if (g == null) return false;
