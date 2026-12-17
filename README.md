@@ -65,8 +65,12 @@ Requires Android 11 or newer.
   piece, holds it at 3 test spots, finds the held piece each time by its own colour (ignoring the
   dark landing shadow), and fits `k` and `lift`. After that every move is calculated: it slides
   the finger to where the piece should land, checks where the held piece really is, corrects by
-  the difference divided by `k`, and lets go once it is within 0.2 of a cell (the game snaps to the
-  nearest cells). The measurement is saved, refined after every move, and cleared by
+  the difference divided by `k`, and lets go once it is within 0.4 of a cell (the game snaps to the
+  nearest cells). Once 2 moves in a row are right at the first look, it stops checking and drags
+  straight there; any piece that lands wrong switches checking back on.
+- **Speed**: the board position is remembered between screenshots, so it isn't searched for again,
+  and a single screenshot is enough after a move when it shows exactly the board that move should
+  make. Android allows about 3 screenshots a second, so waits are kept to that. The measurement is saved, refined after every move, and cleared by
   "Reset board setup". If it can't see the held piece it puts the piece back in the tray instead
   of dropping it somewhere random.
 

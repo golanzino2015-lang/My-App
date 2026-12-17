@@ -80,6 +80,11 @@ final class BlastPlayer {
     private float trayScale;
     private boolean scaleSure;          // trayScale was measured from a real placement
     private BlastVision.Reading prevStable;
+    /** The board found last time (left, top, right, bottom), so the next read skips the whole-screen search. */
+    private volatile int[] gridBox;
+    private volatile int gridW, gridH;
+    /** Moves in a row whose calculated drag was right the first time: after 2, drags aren't checked any more. */
+    private int trusted;
     private BlastRecorder recorder;     // bug-report recording, when turned on in Settings
     private BlastDragModel drag = new BlastDragModel(); // how the game moves a held piece (measured)
     private Pending pending;
@@ -90,7 +95,12 @@ final class BlastPlayer {
     private static final class Pending {
         long board;
         BlastEngine.Move move;
+        boolean trusted;    // dragged straight there by calculation, without checking the held piece
+        boolean firstLook;  // checked, and it was already right at the first look
     }
+
+    /** Right-first-time moves in a row before the drag is trusted without checking. */
+    private static final int TRUST_AFTER = 2;
 
     BlastPlayer(AccessibilityService svc, WindowManager wm, Runnable onStopped) {
         this.svc = svc;
@@ -128,6 +138,8 @@ final class BlastPlayer {
         scaleSure = Prefs.blastTraySure(svc);
         trayScale = scaleSure ? Prefs.blastTrayScale(svc) : 0;
         prevStable = null;
+        gridBox = null;
+        trusted = 0;
         drag = BlastDragModel.load(Prefs.blastDrag(svc));
         recorder = Prefs.blastRecord(svc) && m == Mode.AUTO ? new BlastRecorder(svc) : null;
         if (recorder != null) {
@@ -346,7 +358,7 @@ final class BlastPlayer {
         }
         boolean hideHint = hint != null && hint.getVisibility() == View.VISIBLE && !useWindowShots();
         if (hideHint) hint.setVisibility(View.INVISIBLE);
-        long wait = Math.max(0, lastShot + 360 - SystemClock.uptimeMillis());
+        long wait = Math.max(0, lastShot + SHOT_GAP - SystemClock.uptimeMillis());
         main.postDelayed(() -> capture(gen), Math.max(wait, hideHint ? 70 : 0));
     }
 
@@ -419,7 +431,8 @@ final class BlastPlayer {
                         shotW = sw;
                         shotH = sh;
                         try {
-                            r = new BlastVision(pixels, sw, sh).read(Prefs.blastBox(svc, sw, sh), trayScale, scaleSure);
+                            r = new BlastVision(pixels, sw, sh).read(boxFor(sw, sh), trayScale, scaleSure);
+                            remember(r, sw, sh);
                         } catch (Exception ignored) {
                         }
                     }
@@ -469,7 +482,8 @@ final class BlastPlayer {
                         shotW = size[0];
                         shotH = size[1];
                         try {
-                            r = new BlastVision(px, size[0], size[1]).read(Prefs.blastBox(svc, size[0], size[1]), trayScale, scaleSure);
+                            r = new BlastVision(px, size[0], size[1]).read(boxFor(size[0], size[1]), trayScale, scaleSure);
+                            remember(r, size[0], size[1]);
                         } catch (Exception ignored) {
                         }
                     }
@@ -522,6 +536,38 @@ final class BlastPlayer {
         }
     }
 
+    private boolean landedAsPlanned(BlastVision.Reading r) {
+        Pending p = pending;
+        BlastVision.Reading before = prevStable;
+        if (p == null || before == null || r.board != p.move.after || r.slots[p.move.slot] != null) return false;
+        for (int i = 0; i < 3; i++) {
+            if (i == p.move.slot) continue;
+            BlastVision.Slot a = before.slots[i], b = r.slots[i];
+            if ((a == null) != (b == null)) return false; // the tray is refilling: wait for it to settle
+            if (a != null && !a.piece.sameShape(b.piece)) return false;
+        }
+        return true;
+    }
+
+    /** Where to read the board: the box you lined up, else where it was found last time, else search. */
+    private int[] boxFor(int w, int h) {
+        int[] set = Prefs.blastBox(svc, w, h);
+        if (set != null) return set;
+        int[] b = gridBox;
+        return b != null && gridW == w && gridH == h ? b : null;
+    }
+
+    private void remember(BlastVision.Reading r, int w, int h) {
+        if (r != null && r.ok() && r.grid != null) {
+            BlastVision.Grid g = r.grid;
+            gridW = w;
+            gridH = h;
+            gridBox = new int[]{Math.round(g.x0), Math.round(g.y0), Math.round(g.x0 + 8 * g.cell), Math.round(g.y0 + 8 * g.cell)};
+        } else if (r == null || r.grid == null) {
+            gridBox = null; // look over the whole screen again next time
+        }
+    }
+
     private void onReading(int gen, BlastVision.Reading r) {
         if (gen != generation || mode == Mode.OFF) return;
         // window-only screenshots that keep failing to show the board: use full screenshots instead
@@ -560,8 +606,9 @@ final class BlastPlayer {
             gameCache.put(foreground, true);
             inGame = true;
         }
-        // wait until two screenshots in a row agree (animations finished)
-        if (!r.sameAs(last)) {
+        // wait until two screenshots in a row agree (animations finished), unless this one already
+        // shows exactly the board the last move should have made, with the other pieces untouched
+        if (!r.sameAs(last) && !landedAsPlanned(r)) {
             last = r;
             again(gen, 0);
             return;
@@ -631,7 +678,8 @@ final class BlastPlayer {
         p.move = m;
         pending = p;
         int[] sp = speed();
-        if (WATCH_DRAG && !singleStroke && pixels != null && pixels.length == shotW * shotH) {
+        p.trusted = drag.measured && trusted >= TRUST_AFTER;
+        if (WATCH_DRAG && !p.trusted && !singleStroke && pixels != null && pixels.length == shotW * shotH) {
             // watch the piece while holding it and line it up before letting go
             track(gen, r, m, s, to);
             return;
@@ -695,7 +743,7 @@ final class BlastPlayer {
      * Close enough to let go: the held piece within a fifth of a cell of its spot. The game rounds
      * the held piece's position to the nearest cell (seen on real screenshots), so this lands right.
      */
-    private static final float ALIGNED = 0.2f;
+    private static final float ALIGNED = 0.4f;
 
     /** Test spots for measuring the drag, relative to the press: up, then up-left and up-right. */
     private static final float[][] TEST_SPOTS = {{0, -3f}, {-1.5f, -4.5f}, {1.5f, -4.5f}};
@@ -844,12 +892,12 @@ final class BlastPlayer {
             letGo(t, false);
             return;
         }
-        if (++t.holds > 40) {
+        if (++t.holds > 120) {
             letGo(t, false);
             return;
         }
         if (!t.shotWaiting && !t.shotReady) shoot(t);
-        moveTo(t, t.x, t.y, 380, true, ok -> {
+        moveTo(t, t.x, t.y, 100, true, ok -> {
             if (!ok) cancelled(t);
             else if (t.shotReady) decide(t);
             else hold(t);
@@ -858,7 +906,7 @@ final class BlastPlayer {
 
     private void shoot(Track t) {
         t.shotWaiting = true;
-        long wait = Math.max(90, lastShot + 360 - SystemClock.uptimeMillis());
+        long wait = Math.max(60, lastShot + SHOT_GAP - SystemClock.uptimeMillis());
         main.postDelayed(() -> {
             lastShot = SystemClock.uptimeMillis();
             try {
@@ -971,7 +1019,7 @@ final class BlastPlayer {
             if (++t.spot < TEST_SPOTS.length) {
                 hud.status(null, "Move " + (moves + 1) + " · measuring how the game drags (" + (t.spot + 1) + "/" + TEST_SPOTS.length + ")");
                 float[] f = testSpot(t, t.spot);
-                moveTo(t, f[0], f[1], 220, true, ok -> {
+                moveTo(t, f[0], f[1], 120, true, ok -> {
                     if (ok) hold(t);
                     else cancelled(t);
                 });
@@ -987,7 +1035,7 @@ final class BlastPlayer {
             t.measuring = false;
             float[] f = drag.fingerFor(t.g.cx(t.targetCol), t.g.cy(t.targetRow), t.f0x, t.f0y, t.p0x, t.p0y, cell);
             hud.status(null, "Move " + (moves + 1) + " · placing");
-            moveTo(t, f[0], f[1], 220, true, done -> {
+            moveTo(t, f[0], f[1], 120, true, done -> {
                 if (done) hold(t);
                 else cancelled(t);
             });
@@ -1003,6 +1051,7 @@ final class BlastPlayer {
             t.rec.line(String.format(Locale.US, "  -> off by %.2f rows, %.2f cols | drag now: %s", er, ec, drag));
         if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED) {
             Prefs.setBlastDrag(svc, drag.save());
+            if (t.steps == 1 && pending != null) pending.firstLook = true;
             letGo(t, true);
             return;
         }
@@ -1013,7 +1062,7 @@ final class BlastPlayer {
         hud.status(null, "Move " + (moves + 1) + " · lining it up (" + t.steps + ")");
         // move the finger by what moves the piece that far (the game moves it k times the finger)
         float[] d = drag.fingerMove(-ec * cell, -er * cell);
-        moveTo(t, t.x + d[0], t.y + d[1], 140, true, ok -> {
+        moveTo(t, t.x + d[0], t.y + d[1], 80, true, ok -> {
             if (ok) hold(t);
             else cancelled(t);
         });
@@ -1116,15 +1165,18 @@ final class BlastPlayer {
                 + (m.cleared > 0 ? " · clears " + m.cleared + (m.cleared == 1 ? " line" : " lines") : ""));
     }
 
+    /** Android allows one screenshot about every 333 ms. */
+    private static final long SHOT_GAP = 340;
+
     /** {hold before moving, move time, wait after dropping} in ms. */
     private int[] speed() {
         switch (Prefs.blastSpeed(svc)) {
             case 0:
-                return new int[]{160, 650, 900};
+                return new int[]{140, 450, 500};
             case 2:
-                return new int[]{70, 230, 380};
+                return new int[]{45, 120, 60};
             default:
-                return new int[]{110, 380, 560};
+                return new int[]{70, 180, 160};
         }
     }
 
@@ -1182,9 +1234,16 @@ final class BlastPlayer {
             }
         }
         if (r.board != p.board) {
+            if (r.board == p.move.after) {
+                if (p.trusted || p.firstLook) trusted++;
+                else trusted = 0;
+            } else {
+                trusted = 0; // landed somewhere else: check the next drags again
+            }
             hit(p.move);
             return;
         }
+        trusted = 0;
         // nothing changed: the piece went back to the tray
         if (++notPlaced >= 6) {
             stop(null);
