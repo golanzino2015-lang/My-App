@@ -623,14 +623,26 @@ final class BlastPlayer {
         if (hint != null && inGame) hint.setVisibility(View.VISIBLE);
         if (r == null || !r.ok()) {
             fails++;
-            hud.setState(1);
             if (r != null && r.grid != null) {
+                // the board is there but the tray is empty: the last piece of the set went in.
+                // Note it as soon as the board shows it, then keep looking for the new pieces
+                if (pending != null && r.board == pending.move.after) {
+                    learn(pending, r);
+                    pending = null;
+                    if (mode == Mode.OFF || gen != generation) return;
+                }
                 if (waitingSince == 0) waitingSince = SystemClock.uptimeMillis();
-                hud.status(null, pending != null ? "Watching the move land" : SystemClock.uptimeMillis() - waitingSince > 4000
-                        ? "Waiting · press Play / Play again in the game" : "Waiting for pieces");
-            } else {
-                hud.status(null, fails > 6 ? "Can't find the board · tap the frame button to line it up" : "Looking for the board");
+                long waited = SystemClock.uptimeMillis() - waitingSince;
+                if (pending == null && waited > 1500) {
+                    hud.setState(1);
+                    hud.status(null, waited > 4000 ? "Waiting · press Play / Play again in the game" : "Waiting for pieces");
+                }
+                if (hint != null && (guidePlan == null || fails > 4)) hint.show(null, null);
+                again(gen, waited > 4000 ? 600 : 0); // new pieces come quickly: look again right away
+                return;
             }
+            hud.setState(1);
+            hud.status(null, fails > 6 ? "Can't find the board · tap the frame button to line it up" : "Looking for the board");
             // keep the highlight through a short hiccup (like your finger dragging the piece)
             if (hint != null && (guidePlan == null || fails > 4)) hint.show(null, null);
             again(gen, fails > 10 ? 1200 : 600);
