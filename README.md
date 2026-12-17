@@ -59,14 +59,11 @@ Requires Android 11 or newer.
   (3×3, 1×5) and how much of the piece catalog still fits.
 - **Reading the screen** (`BlastVision`) finds the 8×8 grid on its own (the 9 evenly spaced lines
   with the strongest edges), reads each cell, and reads the tray pieces cell by cell (any shape).
-- **Dragging** starts at the normal spot and is then watched. The app presses on the tray piece,
-  moves the finger to 2, 2.5 or 3 rows below the target (depending on the row), and keeps it held.
-  Then it takes screenshots, finds the held piece itself by its own colour (ignoring the game's
-  dark landing shadow), and slides the finger by exactly the difference until the held piece sits
-  over its spot. The game rounds the held piece's position to the nearest cell, so it lets go once
-  the piece is within a fifth of a cell.
-  Only then does it let go. If it can't line a piece up, it slides the finger to the bottom of the
-  screen so the piece goes back to the tray instead of landing somewhere wrong.
+- **Dragging** uses set offsets. The app presses on a block of the tray piece, slides the finger
+  under the middle of the target spot, and lets go. The finger goes 2.7 rows below the target for
+  the top 2 rows, for pieces against the left or right edge, and for big pieces (4 or more wide,
+  like a 1 x 4 horizontal, or 6 or more blocks); otherwise 2.5 rows below for rows 3-5 and 3 rows
+  for the bottom rows. The game snaps the dropped piece to the nearest cells.
 
 Tests: `./gradlew testDebugUnitTest` runs engine self-play games and reads drawn test screens.
 
@@ -77,6 +74,7 @@ app/src/main/java/com/questionbubble/app/
   BlastEngine.java          solver: every order and position of the tray pieces
   BlastVision.java          reads the board and tray from a screenshot
   BlastPlayer.java          auto-play / guide loop: screenshot, read, solve, drag or highlight
+  BlastDrag.java            how far below the target to put the finger
   BlastHud.java             control pill at the top while it plays
   BlastHintView.java        the guide: glowing tray piece, green target spot, arrow
   BlastSetupView.java       line up the board by hand (once)
