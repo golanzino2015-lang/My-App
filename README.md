@@ -59,6 +59,9 @@ Requires Android 11 or newer.
   (3×3, 1×5) and how much of the piece catalog still fits.
 - **Reading the screen** (`BlastVision`) finds the 8×8 grid on its own (the 9 evenly spaced lines
   with the strongest edges), reads each cell, and reads the tray pieces cell by cell (any shape).
+  The board found by the search is remembered and checked each time; a box you lined up by hand
+  is only used when the search finds nothing, and any board that's too small or off the screen
+  is thrown out.
 - **Dragging** (`BlastDragModel`) is measured on the phone, not guessed. The game draws the held
   piece above the finger and can move it faster than the finger, so the app models each axis as
   `piece = rest + lift + k * (finger - press)`. On the first move it presses on a block of the tray

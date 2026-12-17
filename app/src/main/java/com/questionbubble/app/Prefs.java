@@ -90,7 +90,7 @@ final class Prefs {
 
     /** Board box the user lined up {left, top, right, bottom}, for this screen size only; or null. */
     static int[] blastBox(Context c, int w, int h) {
-        String s = sp(c).getString("blast_box", "");
+        String s = sp(c).getString("blast_box3", "");
         String[] p = s.split(",");
         if (p.length != 6) return null;
         try {
@@ -102,16 +102,16 @@ final class Prefs {
     }
 
     static void setBlastBox(Context c, int w, int h, int[] box) {
-        sp(c).edit().putString("blast_box", box == null ? ""
+        sp(c).edit().putString("blast_box3", box == null ? ""
                 : w + "," + h + "," + box[0] + "," + box[1] + "," + box[2] + "," + box[3]).apply();
     }
 
     static float blastTrayScale(Context c) {
-        return sp(c).getFloat("blast_tray_scale", 0f);
+        return sp(c).getFloat("blast_tray_scale3", 0f);
     }
 
     static void setBlastTrayScale(Context c, float s) {
-        sp(c).edit().putFloat("blast_tray_scale", s).putBoolean("blast_tray_sure", true).apply();
+        sp(c).edit().putFloat("blast_tray_scale3", s).putBoolean("blast_tray_sure3", true).apply();
     }
 
     /** Save screenshots and a log of each auto-play move to Downloads/BlastBot (bug reports). */
@@ -125,16 +125,16 @@ final class Prefs {
 
     /** How the game moves a held piece, as measured (see BlastDragModel.save), or null. */
     static String blastDrag(Context c) {
-        return sp(c).getString("blast_drag", null);
+        return sp(c).getString("blast_drag3", null);
     }
 
     static void setBlastDrag(Context c, String m) {
-        sp(c).edit().putString("blast_drag", m).apply();
+        sp(c).edit().putString("blast_drag3", m).apply();
     }
 
     /** Was the tray scale measured from a real placement (not just guessed)? */
     static boolean blastTraySure(Context c) {
-        return sp(c).getBoolean("blast_tray_sure", false);
+        return sp(c).getBoolean("blast_tray_sure3", false);
     }
 
     /** The app where a board was last read (Block Blast's package on this phone). */
@@ -149,7 +149,7 @@ final class Prefs {
     /** Learned aim corrections in rows: {dx, then dy for piece height 1..5}. Never null. */
     /** Forget everything learned about the game's screen. */
     static void resetBlast(Context c) {
-        sp(c).edit().remove("blast_box").remove("blast_tray_scale").remove("blast_tray_sure").remove("blast_drag").remove("blast_offsets").remove("blast_aim").remove("blast_aim2").apply();
+        sp(c).edit().remove("blast_box3").remove("blast_tray_scale3").remove("blast_tray_sure3").remove("blast_drag3").remove("blast_offsets").remove("blast_aim").remove("blast_aim2").apply();
     }
 
     private Prefs() {}

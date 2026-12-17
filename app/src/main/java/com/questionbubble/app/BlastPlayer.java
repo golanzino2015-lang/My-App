@@ -446,8 +446,7 @@ final class BlastPlayer {
                         shotW = sw;
                         shotH = sh;
                         try {
-                            r = new BlastVision(pixels, sw, sh).read(boxFor(sw, sh), trayScale, scaleSure);
-                            remember(r, sw, sh);
+                            r = readScreen(pixels, sw, sh);
                         } catch (Exception ignored) {
                         }
                     }
@@ -488,8 +487,7 @@ final class BlastPlayer {
                     shotW = size[0];
                     shotH = size[1];
                     try {
-                        r = new BlastVision(px, size[0], size[1]).read(boxFor(size[0], size[1]), trayScale, scaleSure);
-                        remember(r, size[0], size[1]);
+                        r = readScreen(px, size[0], size[1]);
                     } catch (Exception ignored) {
                     }
                 }
@@ -523,8 +521,7 @@ final class BlastPlayer {
                         shotW = size[0];
                         shotH = size[1];
                         try {
-                            r = new BlastVision(px, size[0], size[1]).read(boxFor(size[0], size[1]), trayScale, scaleSure);
-                            remember(r, size[0], size[1]);
+                            r = readScreen(px, size[0], size[1]);
                         } catch (Exception ignored) {
                         }
                     }
@@ -669,23 +666,46 @@ final class BlastPlayer {
         return true;
     }
 
-    /** Where to read the board: the box you lined up, else where it was found last time, else search. */
-    private int[] boxFor(int w, int h) {
-        int[] set = Prefs.blastBox(svc, w, h);
-        if (set != null) return set;
-        int[] b = gridBox;
-        return b != null && gridW == w && gridH == h ? b : null;
+    /**
+     * Read the screen. Where the board is: where it was found last time (checked: it must still
+     * fit there), else a search of the whole screen, and only if that finds nothing, the box you
+     * lined up. Any board that's too small or off the screen is thrown out.
+     */
+    private BlastVision.Reading readScreen(int[] px, int w, int h) {
+        BlastVision v = new BlastVision(px, w, h);
+        BlastVision.Reading r = null;
+        int[] cached = gridBox;
+        if (cached != null && gridW == w && gridH == h) {
+            r = v.read(cached, trayScale, scaleSure);
+            BlastVision.Grid g = r.grid;
+            if (!sane(g, w, h) || Math.abs(g.x0 - cached[0]) > g.cell * 0.15f || Math.abs(g.y0 - cached[1]) > g.cell * 0.15f
+                    || Math.abs(8 * g.cell - (cached[2] - cached[0])) > g.cell * 0.3f) r = null;
+        }
+        if (r == null) {
+            r = v.read(null, trayScale, scaleSure);
+            if (!sane(r.grid, w, h)) r = null;
+        }
+        if (r == null) {
+            int[] set = Prefs.blastBox(svc, w, h);
+            if (set != null) {
+                r = v.read(set, trayScale, scaleSure);
+                if (!sane(r.grid, w, h)) r = null;
+            }
+        }
+        if (r == null) {
+            r = new BlastVision.Reading();
+            r.problem = "Can't find the board's grid";
+        }
+        remember(r, w, h);
+        return r;
     }
 
-    private void remember(BlastVision.Reading r, int w, int h) {
-        if (r != null && r.ok() && r.grid != null) {
-            BlastVision.Grid g = r.grid;
-            gridW = w;
-            gridH = h;
-            gridBox = new int[]{Math.round(g.x0), Math.round(g.y0), Math.round(g.x0 + 8 * g.cell), Math.round(g.y0 + 8 * g.cell)};
-        } else if (r == null || r.grid == null) {
-            gridBox = null; // look over the whole screen again next time
-        }
+    /** A real board: on the screen and at least nearly half its width. */
+    private static boolean sane(BlastVision.Grid g, int w, int h) {
+        if (g == null) return false;
+        float side = 8 * g.cell;
+        return side >= 0.45f * Math.min(w, h) && g.x0 > -g.cell * 0.3f && g.x0 + side < w + g.cell * 0.3f
+                && g.y0 > 0 && g.y0 + side < h;
     }
 
     private void onReading(int gen, BlastVision.Reading r) {
@@ -1444,6 +1464,7 @@ final class BlastPlayer {
                 trusted = 0;
             } else {
                 trusted = -1; // landed somewhere else: check the next first drag again
+                gridBox = null; // and look for the board over the whole screen again
             }
             hit(p);
             return;
