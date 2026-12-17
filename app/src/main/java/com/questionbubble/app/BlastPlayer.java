@@ -97,6 +97,9 @@ final class BlastPlayer {
         long board;
         BlastEngine.Move move;
         boolean trusted;    // dragged straight there by calculation, without checking the held piece
+        int count = 1;      // pieces placed one after another before the board is looked at again
+        int cleared;        // lines those pieces should clear
+        int slots;          // tray slots they came from (bit per slot)
         boolean firstLook;  // checked, and it was already right at the first look
     }
 
@@ -579,9 +582,12 @@ final class BlastPlayer {
     private boolean landedAsPlanned(BlastVision.Reading r) {
         Pending p = pending;
         BlastVision.Reading before = prevStable;
-        if (p == null || before == null || r.board != p.move.after || r.slots[p.move.slot] != null) return false;
+        if (p == null || before == null || r.board != p.move.after) return false;
         for (int i = 0; i < 3; i++) {
-            if (i == p.move.slot) continue;
+            if ((p.slots >> i & 1) != 0) {
+                if (r.slots[i] != null) return false;
+                continue;
+            }
             BlastVision.Slot a = before.slots[i], b = r.slots[i];
             if ((a == null) != (b == null)) return false; // the tray is refilling: wait for it to settle
             if (a != null && !a.piece.sameShape(b.piece)) return false;
@@ -720,26 +726,69 @@ final class BlastPlayer {
             again(gen, 1000);
             return;
         }
-        BlastEngine.Move m = plan.moves.get(0);
+        // once the drag is measured, the plan's other pieces go straight after the first one,
+        // without looking at the board in between
+        chain = drag.measured && plan.moves.size() > 1 ? new ArrayList<>(plan.moves.subList(1, plan.moves.size())) : null;
+        chainFrom = r;
+        chainDone = 0;
+        play(gen, r, plan.moves.get(0), false, plan.complete);
+    }
+
+    /** The plan's pieces still to place right after this one, all read from chainFrom. */
+    private List<BlastEngine.Move> chain;
+    private BlastVision.Reading chainFrom;
+    private int chainDone;
+
+    /** A drop finished: place the next piece of the plan straight away, or look at the board. */
+    private void afterDrop(int gen, boolean ok, long delay) {
+        if (gen != generation || mode == Mode.OFF) return;
+        if (ok && chain != null && !chain.isEmpty() && mode == Mode.AUTO && pending != null) {
+            BlastEngine.Move next = chain.remove(0);
+            chainDone++;
+            main.postDelayed(() -> {
+                if (gen == generation && mode == Mode.AUTO) play(gen, chainFrom, next, true, true);
+            }, Math.max(90, delay));
+            return;
+        }
+        chain = null;
+        again(gen, delay);
+    }
+
+    private void play(int gen, BlastVision.Reading r, BlastEngine.Move m, boolean chained, boolean complete) {
         BlastVision.Slot s = r.slots[m.slot];
         if (s == null) {
+            chain = null;
             again(gen, 400);
             return;
         }
         float[] to = aim(r.grid, m, s);
-        Pending p = new Pending();
-        p.board = r.board;
-        p.move = m;
-        pending = p;
+        Pending p;
+        if (chained && pending != null) {
+            // one result check for the whole set: from the board before the first piece to the board after this one
+            p = pending;
+            p.trusted = p.trusted || p.firstLook;
+            p.firstLook = false;
+            p.count++;
+            p.cleared += m.cleared;
+            p.move = m;
+            p.slots |= 1 << m.slot;
+        } else {
+            p = new Pending();
+            p.board = r.board;
+            p.move = m;
+            p.cleared = m.cleared;
+            p.slots = 1 << m.slot;
+            p.trusted = drag.measured && trusted >= TRUST_AFTER;
+            pending = p;
+        }
         int[] sp = speed();
-        p.trusted = drag.measured && trusted >= TRUST_AFTER;
-        if (WATCH_DRAG && !p.trusted && !singleStroke && pixels != null && pixels.length == shotW * shotH) {
+        if (WATCH_DRAG && !chained && !p.trusted && !singleStroke && pixels != null && pixels.length == shotW * shotH) {
             // watch the piece while holding it and line it up before letting go
             track(gen, r, m, s, to);
             return;
         }
-        hud.status(null, "Move " + (moves + 1) + (lines > 0 ? " · " + lines + (lines == 1 ? " line" : " lines") + " cleared" : "")
-                + (plan.complete ? "" : " · last pieces that fit"));
+        hud.status(null, "Move " + (moves + 1 + chainDone) + (lines > 0 ? " · " + lines + (lines == 1 ? " line" : " lines") + " cleared" : "")
+                + (complete ? "" : " · last pieces that fit"));
         float[] grab = grabPoint(s, m.piece);
         if (recorder != null && recorder.wanted()) {
             BlastRecorder rec = recorder;
@@ -758,8 +807,8 @@ final class BlastPlayer {
         }
         drag(grab[0], grab[1], to[0], to[1], sp[0], sp[1], ok -> {
             if (gen != generation) return;
-            if (!ok) pending = null;
-            again(gen, sp[2]);
+            if (!ok && !chained) pending = null;
+            afterDrop(gen, ok, sp[2]);
         });
     }
 
@@ -1137,10 +1186,11 @@ final class BlastPlayer {
         }
         if (onTarget) {
             moveTo(t, t.x, t.y, 60, false, ok -> {
-                if (gen == generation) again(gen, settle);
+                if (gen == generation) afterDrop(gen, ok, settle);
             });
             return;
         }
+        chain = null;
         android.graphics.Rect screen = wm.getMaximumWindowMetrics().getBounds();
         moveTo(t, t.slot.centerX(), screen.height() - 3, 220, false, ok -> {
             if (gen == generation) again(gen, settle);
@@ -1155,6 +1205,7 @@ final class BlastPlayer {
         }
         if (t.gen != generation) return;
         pending = null;
+        chain = null;
         again(t.gen, speed()[2]);
     }
 
@@ -1295,7 +1346,7 @@ final class BlastPlayer {
             } else {
                 trusted = 0; // landed somewhere else: check the next drags again
             }
-            hit(p.move);
+            hit(p);
             return;
         }
         trusted = 0;
@@ -1308,9 +1359,9 @@ final class BlastPlayer {
         }
     }
 
-    private void hit(BlastEngine.Move m) {
-        moves++;
-        lines += m.cleared;
+    private void hit(Pending p) {
+        moves += p.count;
+        lines += p.cleared;
         notPlaced = 0;
     }
 

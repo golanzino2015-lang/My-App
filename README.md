@@ -73,6 +73,9 @@ Requires Android 11 or newer.
   waiting for two screenshots in a row to agree exactly, a reading counts when it matches any of
   the last few; after 4 that never agree, it plays what most of them say, cell by cell and piece
   by piece.
+- **No waiting between pieces**: once the drag is measured, the other pieces of the set are placed
+  straight after the first, all worked out from one look at the board. The board is checked once
+  after the whole set.
 - **Speed**: the board position is remembered between screenshots, so it isn't searched for again,
   and a single screenshot is enough after a move when it shows exactly the board that move should
   make. Android allows about 3 screenshots a second, so waits are kept to that. The measurement is saved, refined after every move, and cleared by
