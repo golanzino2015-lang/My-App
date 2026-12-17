@@ -68,6 +68,11 @@ Requires Android 11 or newer.
   the difference divided by `k`, and lets go once it is within 0.4 of a cell (the game snaps to the
   nearest cells). Once 2 moves in a row are right at the first look, it stops checking and drags
   straight there; any piece that lands wrong switches checking back on.
+- **Effects on screen**: sparkles and glints don't stall it. Board cells are read by the median
+  colour of their middle, tray blobs must be at least one solid block to count, and instead of
+  waiting for two screenshots in a row to agree exactly, a reading counts when it matches any of
+  the last few; after 4 that never agree, it plays what most of them say, cell by cell and piece
+  by piece.
 - **Speed**: the board position is remembered between screenshots, so it isn't searched for again,
   and a single screenshot is enough after a move when it shows exactly the board that move should
   make. Android allows about 3 screenshots a second, so waits are kept to that. The measurement is saved, refined after every move, and cleared by

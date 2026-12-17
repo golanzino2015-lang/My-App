@@ -119,6 +119,52 @@ public final class BlastVision {
         }
     }
 
+    /**
+     * What most of several readings of the same screen agree on: each board cell as most of them
+     * read it, and each tray slot as the piece most of them saw there (at least 2 must agree).
+     * Null if there aren't 3 usable readings or a slot has no agreement.
+     */
+    static Reading consensus(List<Reading> rs) {
+        List<Reading> ok = new ArrayList<>();
+        for (Reading r : rs) if (r != null && r.ok()) ok.add(r);
+        int n = ok.size();
+        if (n < 3) return null;
+        Reading latest = ok.get(n - 1);
+        Reading out = new Reading();
+        out.grid = latest.grid;
+        out.emptyColor = latest.emptyColor;
+        out.trayScale = latest.trayScale;
+        long board = 0;
+        for (int i = 0; i < 64; i++) {
+            int votes = 0;
+            for (Reading r : ok) if ((r.board >>> i & 1L) != 0) votes++;
+            if (votes * 2 > n) board |= 1L << i;
+        }
+        out.board = board;
+        for (int s = 0; s < 3; s++) {
+            int bestVotes = 0;
+            Slot best = null;
+            boolean bestEmpty = false;
+            for (int a = n - 1; a >= 0; a--) {
+                Slot sa = ok.get(a).slots[s];
+                int votes = 0;
+                for (Reading r : ok) {
+                    Slot sb = r.slots[s];
+                    if (sa == null ? sb == null : sb != null && sa.piece.sameShape(sb.piece)) votes++;
+                }
+                if (votes > bestVotes) {
+                    bestVotes = votes;
+                    best = sa;
+                    bestEmpty = sa == null;
+                }
+            }
+            if (bestVotes < 2) return null;
+            out.slots[s] = bestEmpty ? null : best;
+        }
+        if (out.pieceCount() == 0) return null;
+        return out;
+    }
+
     private final int[] px;
     private final int w, h;
 
@@ -447,6 +493,19 @@ public final class BlastVision {
         return 0xFF000000 | (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n);
     }
 
+    private int[] medianBuf = new int[64];
+
+    /** Per-channel median colour of the points in a rectangle, every step pixels. */
+    private int medianIn(int x0, int y0, int x1, int y1, int step) {
+        int n = 0;
+        for (int y = y0; y <= y1; y += step)
+            for (int x = x0; x <= x1; x += step) {
+                if (n == medianBuf.length) medianBuf = Arrays.copyOf(medianBuf, n * 2);
+                medianBuf[n++] = at(x, y);
+            }
+        return median(medianBuf, n);
+    }
+
     private static int median(int[] cs, int n) {
         if (n == 0) return 0;
         int[] r = new int[n], g = new int[n], b = new int[n];
@@ -587,7 +646,8 @@ public final class BlastVision {
             for (int c = 0; c < 8; c++) {
                 int cx0 = Math.round(g.cx(c + 0.3f)), cx1 = Math.round(g.cx(c + 0.7f));
                 int cy0 = Math.round(g.cy(r + 0.3f)), cy1 = Math.round(g.cy(r + 0.7f));
-                means[r * 8 + c] = mean(cx0, cy0, cx1, cy1, st);
+                // median, not mean: a sparkle over part of a cell doesn't change it
+                means[r * 8 + c] = medianIn(cx0, cy0, cx1, cy1, st);
             }
         // the darkest, least colourful cells are the empty ones
         int empty;
@@ -630,6 +690,18 @@ public final class BlastVision {
             sx += o.sx;
             n += o.n;
         }
+    }
+
+    /**
+     * At least one tray block's worth: big enough both ways and mostly solid. Effects like sparkles,
+     * glints and thin streaks around the tray fail this.
+     */
+    private static boolean blockLike(Blob bl, float cell, int step, double minArea) {
+        if (bl.n < minArea) return false;
+        float bw = bl.r - bl.l + step, bh = bl.b - bl.t + step;
+        if (Math.min(bw, bh) < cell * 0.25f) return false;
+        double box = (double) (bw / step) * (bh / step);
+        return bl.n >= box * 0.3;
     }
 
     private void readTray(Reading out, float knownScale, boolean sure) {
@@ -705,7 +777,7 @@ public final class BlastVision {
             float sl = g.x0 + s * third, sr = sl + third;
             Blob main = null;
             for (Blob bl : blobs) {
-                if (bl.n < minArea) continue;
+                if (!blockLike(bl, cell, step, minArea)) continue; // sparkles and glints aren't pieces
                 double cx = bl.sx / bl.n;
                 if (cx < sl || cx >= sr) continue;
                 if (bl.r - bl.l > third * 1.15 || bl.b - bl.t > cell * 3.9) continue; // not a piece
@@ -721,7 +793,7 @@ public final class BlastVision {
             while (grew) {
                 grew = false;
                 for (Blob bl : blobs) {
-                    if (used.contains(bl) || bl.n < minArea * 0.3) continue;
+                    if (used.contains(bl) || !blockLike(bl, cell, step, minArea)) continue;
                     double cx = bl.sx / bl.n;
                     if (cx < sl || cx >= sr) continue;
                     int gapX = Math.max(0, Math.max(bl.l - merged.r, merged.l - bl.r));

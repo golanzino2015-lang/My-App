@@ -144,6 +144,63 @@ public class BlastVisionTest {
         check(1080, 1920, 40);
     }
 
+    /** Little sparkles and glints: small bright stars and short streaks at the sides and around the tray. */
+    private static void sparkles(int[] px, int w, int h, Screen s, Random rnd) {
+        int top = s.y0 - s.cell, bottom = s.y0 + s.cell * 12;
+        for (int k = 0; k < 40; k++) {
+            boolean side = rnd.nextBoolean();
+            int x = side ? (rnd.nextBoolean() ? rnd.nextInt(Math.max(1, s.x0)) : s.x0 + 8 * s.cell + rnd.nextInt(Math.max(1, w - s.x0 - 8 * s.cell)))
+                    : rnd.nextInt(w);
+            int y = top + rnd.nextInt(bottom - top);
+            int r = 2 + rnd.nextInt(Math.max(2, s.cell / 10));
+            int col = 0xFF000000 | (rnd.nextBoolean() ? 0xFFFFFF : 0xFFF2A0);
+            for (int dy = -r; dy <= r; dy++)
+                for (int dx = -r; dx <= r; dx++) {
+                    if (Math.abs(dx) + Math.abs(dy) > r && dx != 0 && dy != 0) continue;
+                    int xx = x + dx, yy = y + dy;
+                    if (xx >= 0 && yy >= 0 && xx < w && yy < h) px[yy * w + xx] = col;
+                }
+            if (rnd.nextInt(3) == 0) // a thin streak
+                for (int d = 0; d < s.cell; d++) {
+                    int xx = x + d, yy = y + d / 3;
+                    if (xx < w && yy < h) px[yy * w + xx] = col;
+                }
+        }
+    }
+
+    @Test
+    public void ignoresSparklesAroundTheBoardAndTray() {
+        Random rnd = new Random(77);
+        int w = 1080, h = 2400, bad = 0, total = 60;
+        for (int t = 0; t < total; t++) {
+            Screen s = draw(w, h, rnd);
+            sparkles(s.px, w, h, s, rnd);
+            BlastVision.Reading rd = new BlastVision(s.px, w, h).read(null, 0.56f, true);
+            boolean right = rd.grid != null && rd.board == s.board;
+            for (int i = 0; i < 3 && right; i++) {
+                Piece got = rd.slots[i] == null ? null : rd.slots[i].piece;
+                right = s.tray[i] == null ? got == null : got != null && got.sameShape(s.tray[i]);
+            }
+            if (!right) bad++;
+        }
+        // single screenshots may still be fooled now and then; the player votes over several
+        org.junit.Assert.assertTrue("misread " + bad + " of " + total, bad <= 3);
+    }
+
+    @Test
+    public void votesOutAFlickeringReading() {
+        Screen s = draw(1080, 2400, new Random(5));
+        java.util.List<BlastVision.Reading> rs = new java.util.ArrayList<>();
+        for (int k = 0; k < 4; k++) {
+            BlastVision.Reading rd = new BlastVision(s.px, 1080, 2400).read(null, 0.56f, true);
+            rd.board ^= 1L << (k * 9); // a different cell flickers in each screenshot
+            rs.add(rd);
+        }
+        BlastVision.Reading c = BlastVision.consensus(rs);
+        assertNotNull(c);
+        assertEquals(BlastEngine.boardString(s.board), BlastEngine.boardString(c.board));
+    }
+
     @Test
     public void fitsTheGridNearALinedUpBox() {
         Screen s = draw(1080, 2400, new Random(9));

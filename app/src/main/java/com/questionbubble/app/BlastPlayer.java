@@ -20,6 +20,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -124,7 +125,7 @@ final class BlastPlayer {
         mode = m;
         current = m;
         generation++;
-        last = null;
+        forget();
         hinted = null;
         guidePlan = null;
         pending = null;
@@ -203,7 +204,7 @@ final class BlastPlayer {
             current = next;
             generation++;
             pending = null;
-            last = null;
+            forget();
             hinted = null;
             guidePlan = null;
             hud.setMode(next == Mode.AUTO);
@@ -536,6 +537,40 @@ final class BlastPlayer {
         }
     }
 
+    /** The last few readings while waiting for the screen to settle. */
+    private final ArrayDeque<BlastVision.Reading> recent = new ArrayDeque<>();
+    private int unsettled;
+
+    private void forget() {
+        last = null;
+        recent.clear();
+        unsettled = 0;
+    }
+
+    /**
+     * The reading to play from, or null to look again. Animations and little effects at the sides
+     * can change a reading from one screenshot to the next, so instead of waiting for two in a row
+     * to agree exactly, it takes:
+     * - this one, if it shows exactly the board the last move should have made
+     * - this one, if it matches any of the last few
+     * - after 4 screenshots that never agreed: what most of them say, cell by cell and piece by piece
+     */
+    private BlastVision.Reading settle(BlastVision.Reading r) {
+        BlastVision.Reading pick = null;
+        if (landedAsPlanned(r)) pick = r;
+        else for (BlastVision.Reading o : recent) if (r.sameAs(o)) pick = r;
+        if (pick == null) {
+            recent.addLast(r);
+            while (recent.size() > 5) recent.removeFirst();
+            if (++unsettled >= 4) pick = BlastVision.consensus(new ArrayList<>(recent));
+        }
+        if (pick == null) return null;
+        recent.clear();
+        unsettled = 0;
+        last = pick;
+        return pick;
+    }
+
     private boolean landedAsPlanned(BlastVision.Reading r) {
         Pending p = pending;
         BlastVision.Reading before = prevStable;
@@ -582,7 +617,6 @@ final class BlastPlayer {
         }
         if (hint != null && inGame) hint.setVisibility(View.VISIBLE);
         if (r == null || !r.ok()) {
-            last = null;
             fails++;
             hud.setState(1);
             if (r != null && r.grid != null) {
@@ -608,11 +642,13 @@ final class BlastPlayer {
         }
         // wait until two screenshots in a row agree (animations finished), unless this one already
         // shows exactly the board the last move should have made, with the other pieces untouched
-        if (!r.sameAs(last) && !landedAsPlanned(r)) {
-            last = r;
+        BlastVision.Reading settled = settle(r);
+        if (settled == null) {
+            if (unsettled >= 3) hud.status(null, "Reading the pieces");
             again(gen, 0);
             return;
         }
+        r = settled;
         // a piece was placed: measure the real tray block size from it
         if (prevStable != null && prevStable.board != r.board) {
             float sc = BlastVision.learnTrayScale(prevStable, r);
@@ -624,7 +660,7 @@ final class BlastPlayer {
                 if (changed) {
                     // read the tray again with the measured size
                     prevStable = null;
-                    last = null;
+                    forget();
                     again(gen, 0);
                     return;
                 }
@@ -637,9 +673,10 @@ final class BlastPlayer {
             if (mode == Mode.OFF || gen != generation) return;
         }
         if (mode == Mode.HINT && guide(gen, r)) return;
+        BlastVision.Reading now = r;
         work.execute(() -> {
-            BlastEngine.Plan plan = engine.solve(r.board, r.pieces());
-            main.post(() -> onPlan(gen, r, plan));
+            BlastEngine.Plan plan = engine.solve(now.board, now.pieces());
+            main.post(() -> onPlan(gen, now, plan));
         });
     }
 
@@ -1449,7 +1486,7 @@ final class BlastPlayer {
     private void setupFinished() {
         if (mode != Mode.OFF) {
             generation++;
-            last = null;
+            forget();
             hinted = null;
             pending = null;
             hud.showPlaying(mode == Mode.AUTO, hudActions);
