@@ -61,8 +61,10 @@ Requires Android 11 or newer.
   with the strongest edges), reads each cell, and reads the tray pieces cell by cell (any shape).
 - **Dragging** starts at the normal spot and is then watched. The app presses on the tray piece,
   moves the finger to 2, 2.5 or 3 rows below the target (depending on the row), and keeps it held.
-  Then it takes screenshots, finds where the game is drawing the held piece (or its landing
-  shadow), and slides the finger by exactly the difference until the piece sits over its spot.
+  Then it takes screenshots, finds the held piece itself by its own colour (ignoring the game's
+  dark landing shadow), and slides the finger by exactly the difference until the held piece sits
+  over its spot. The game rounds the held piece's position to the nearest cell, so it lets go once
+  the piece is within a fifth of a cell.
   Only then does it let go. If it can't line a piece up, it slides the finger to the bottom of the
   screen so the piece goes back to the tray instead of landing somewhere wrong.
 

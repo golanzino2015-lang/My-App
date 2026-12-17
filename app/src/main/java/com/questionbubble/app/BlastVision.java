@@ -169,7 +169,42 @@ public final class BlastVision {
      *         can't be seen.
      */
     static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape) {
-        return findHeld(ref, cur, w, h, g, refBoard, from, skipAbove, shape, Float.NaN, Float.NaN);
+        return findHeld(ref, cur, w, h, g, refBoard, from, skipAbove, shape, Float.NaN, Float.NaN, 0);
+    }
+
+    /** How close a colour must be to the held piece's own colour to count as part of it. */
+    static final int HELD_COLOR = 75;
+
+    /**
+     * The typical colour of a tray piece: the middle value of every pixel in its box that isn't
+     * background. Used to tell the bright held piece apart from the dark landing shadow under it.
+     */
+    static int pieceColor(int[] px, int w, int h, Slot s) {
+        if (s == null) return 0;
+        int bx = Math.max(0, s.left - 14), by = Math.max(0, s.top - 14);
+        int bg = px[by * w + bx];
+        int[] hr = new int[256], hg = new int[256], hb = new int[256];
+        int n = 0;
+        for (int y = Math.max(0, s.top); y < Math.min(h, s.bottom); y += 2)
+            for (int x = Math.max(0, s.left); x < Math.min(w, s.right); x += 2) {
+                int v = px[y * w + x];
+                if (dist(v, bg) <= 46) continue;
+                hr[red(v)]++;
+                hg[green(v)]++;
+                hb[blue(v)]++;
+                n++;
+            }
+        if (n < 8) return 0;
+        return 0xFF000000 | middle(hr, n) << 16 | middle(hg, n) << 8 | middle(hb, n);
+    }
+
+    private static int middle(int[] hist, int n) {
+        int acc = 0;
+        for (int i = 0; i < 256; i++) {
+            acc += hist[i];
+            if (acc * 2 >= n) return i;
+        }
+        return 255;
     }
 
     /** How far (in cells) from where we expect it a patch may be and still count as the piece. */
@@ -177,6 +212,16 @@ public final class BlastVision {
 
     static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape,
                             float expRow, float expCol) {
+        return findHeld(ref, cur, w, h, g, refBoard, from, skipAbove, shape, expRow, expCol, 0);
+    }
+
+    /**
+     * @param color the held piece's own colour (see pieceColor), or 0. When given, only points that
+     *              turned that colour count, so the game's dark landing shadow is ignored and the
+     *              position found is where the held piece itself is drawn.
+     */
+    static float[] findHeld(int[] ref, int[] cur, int w, int h, Grid g, long refBoard, Slot from, int skipAbove, long shape,
+                            float expRow, float expCol, int color) {
         float c = g.cell;
         if (c < 4) return null;
         // the board plus a margin: far enough for a piece being lined up, not down into the ads
@@ -199,7 +244,8 @@ public final class BlastVision {
                     int row = ((rr - r0) * sub + i) * sw + (cc - c0) * sub;
                     for (int j = 0; j < sub; j++) {
                         int k = py * w + (int) (x + (j + 0.5f) * st);
-                        boolean ch = dist(ref[k], cur[k]) > HELD_CHANGE;
+                        if (color != 0 && dist(ref[k], color) < HELD_COLOR) continue; // was that colour already: can't tell
+                        boolean ch = dist(ref[k], cur[k]) > HELD_CHANGE && (color == 0 || dist(cur[k], color) < HELD_COLOR);
                         pt[row + j] = (byte) (ch ? 2 : 1);
                         if (ch) changed++;
                     }

@@ -86,4 +86,17 @@ public class BlastHeldTest {
         // looking somewhere with nothing like the piece finds nothing, rather than a wrong thing
         assertNull(BlastVision.findHeld(ref, cur, W, H, G, 0, null, 0, 1L, 1f, 6f));
     }
+
+    @Test
+    public void followsTheHeldPieceNotItsShadow() {
+        int[] ref = screen(0);
+        int[] cur = ref.clone();
+        // the game's dark landing shadow on the grid, and the bright held piece drawn a bit off it
+        piece(cur, L, 3f, 2f, 0xFF5A2A30);
+        piece(cur, L, 3.3f, 2.25f, 0xFFE84B4B);
+        float[] seen = BlastVision.findHeld(ref, cur, W, H, G, 0, null, 0, L_MASK, 4.8f, 3f, 0xFFE84B4B);
+        assertNotNull(seen);
+        assertEquals(3.3f + 1.75f, seen[0], 0.12f);
+        assertEquals(2.25f + 0.75f, seen[1], 0.12f);
+    }
 }

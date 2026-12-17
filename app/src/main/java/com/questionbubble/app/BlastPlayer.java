@@ -661,14 +661,18 @@ final class BlastPlayer {
         boolean shotWaiting, shotReady, shotFailed;
         float[] seen;
         int steps, missing, holds, wiggle = 1;
+        int color;                  // the held piece's own colour, to follow it and not its shadow
         BlastRecorder rec;          // set while this move is being recorded
         int frames;
     }
 
     /** Most corrections before giving up on lining up a piece. */
     private static final int MAX_STEPS = 8;
-    /** Close enough to let go: under a quarter of a cell off (the game snaps to the nearest cell). */
-    private static final float ALIGNED = 0.25f;
+    /**
+     * Close enough to let go: the held piece within a fifth of a cell of its spot. The game rounds
+     * the held piece's position to the nearest cell (seen on real screenshots), so this lands right.
+     */
+    private static final float ALIGNED = 0.2f;
 
     private void track(int gen, BlastVision.Reading r, BlastEngine.Move m, BlastVision.Slot s, float[] start) {
         Track t = new Track();
@@ -681,6 +685,7 @@ final class BlastPlayer {
         t.h = shotH;
         t.board = r.board;
         t.skipAbove = hud.bottomOnScreen();
+        t.color = BlastVision.pieceColor(t.ref, t.w, t.h, s);
         // the finder measures the piece's centre of mass, so compare with the same point of the target
         float sr = 0, sc = 0;
         int n = 0;
@@ -703,7 +708,8 @@ final class BlastPlayer {
                     + " to row " + m.row + " col " + m.col
                     + String.format(Locale.US, " | grid x0=%.1f y0=%.1f cell=%.1f | slot box %d,%d-%d,%d | press %.0f,%.0f | first finger spot %.0f,%.0f (lift %.1f rows)",
                     t.g.x0, t.g.y0, t.g.cell, s.left, s.top, s.right, s.bottom, grab[0], grab[1], start[0], start[1],
-                    liftRows(m.row + (m.piece.h - 1) / 2f)));
+                    liftRows(m.row + (m.piece.h - 1) / 2f))
+                    + String.format(Locale.US, " | piece colour %06X", t.color & 0xFFFFFF));
             int[] ref = t.ref;
             String name = String.format(Locale.US, "m%02d_0_before.jpg", rec.move());
             work.execute(() -> rec.frame(name, ref, t.w, t.h, t.g, m, Float.NaN, Float.NaN, Float.NaN, Float.NaN, grab[0], grab[1]));
@@ -806,7 +812,7 @@ final class BlastPlayer {
                             trackPixels = cur;
                             float[] exp = expected(t);
                             seen = BlastVision.findHeld(t.ref, cur, t.w, t.h, t.g, t.board, t.slot, t.skipAbove,
-                                    t.move.piece.mask, exp[0], exp[1]);
+                                    t.move.piece.mask, exp[0], exp[1], t.color);
                             if (t.rec != null) {
                                 t.frames++;
                                 float fx = t.x, fy = t.y;
