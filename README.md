@@ -76,6 +76,11 @@ Requires Android 11 or newer.
   waiting for two screenshots in a row to agree exactly, a reading counts when it matches any of
   the last few; after 4 that never agree, it plays what most of them say, cell by cell and piece
   by piece.
+- **Lining up by the ghost**: while a piece is held over the board, the game draws a see-through
+  copy of it on the exact cells it would land on. With the live screen feed, the bot holds the
+  piece at its calculated spot, finds that ghost (cells about halfway between the empty colour
+  and the piece's colour, matched to the piece's shape), and lets go only when the ghost is on
+  the target cells; otherwise it slides by exactly the cells it's off and looks again.
 - **No waiting between pieces**: once the drag is measured, every piece is dragged straight to its
   spot by calculation, and the whole set goes in back to back from one look at the board.
 - **No waiting after a set**: the board after the set is already known (it's what the moves make),

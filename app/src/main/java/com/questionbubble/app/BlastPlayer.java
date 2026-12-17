@@ -869,6 +869,7 @@ final class BlastPlayer {
         }
         float[] to = aim(r.grid, m, s);
         Pending p;
+        long boardBefore = chained && pending != null ? pending.move.after : r.board;
         if (chained && pending != null) {
             // one result check for the whole set: from the board before the first piece to the board after this one
             p = pending;
@@ -886,13 +887,14 @@ final class BlastPlayer {
             p.cleared = m.cleared;
             p.slots = 1 << m.slot;
             p.placed = m.piece.mask << (m.row * 8 + m.col);
-            p.trusted = drag.measured && trusted >= 0;
+            // with the live feed a check costs a frame or two, so every piece is checked by its ghost
+            p.trusted = drag.measured && trusted >= 0 && feed() == null;
             pending = p;
         }
         int[] sp = speed();
-        if (WATCH_DRAG && !chained && !p.trusted && !singleStroke && pixels != null && pixels.length == shotW * shotH) {
+        if (WATCH_DRAG && (!chained || feed() != null) && !p.trusted && !singleStroke && pixels != null && pixels.length == shotW * shotH) {
             // watch the piece while holding it and line it up before letting go
-            track(gen, r, m, s, to);
+            track(gen, r, m, s, to, boardBefore);
             return;
         }
         hud.status(null, "Move " + (moves + 1 + chainDone) + (lines > 0 ? " · " + lines + (lines == 1 ? " line" : " lines") + " cleared" : "")
@@ -944,6 +946,8 @@ final class BlastPlayer {
         float[] seen;
         int steps, missing, holds, wiggle = 1;
         int color;                  // the held piece's own colour, to follow it and not its shadow
+        int empty;                  // the colour of an empty cell
+        int[] ghost;                // where the game's see-through landing ghost is: {row, col}, or null
         BlastRecorder rec;          // set while this move is being recorded
         int frames;
     }
@@ -959,7 +963,7 @@ final class BlastPlayer {
     /** Test spots for measuring the drag, relative to the press: up, then up-left and up-right. */
     private static final float[][] TEST_SPOTS = {{0, -3f}, {-1.5f, -4.5f}, {1.5f, -4.5f}};
 
-    private void track(int gen, BlastVision.Reading r, BlastEngine.Move m, BlastVision.Slot s, float[] start) {
+    private void track(int gen, BlastVision.Reading r, BlastEngine.Move m, BlastVision.Slot s, float[] start, long boardBefore) {
         Track t = new Track();
         t.gen = gen;
         t.g = r.grid;
@@ -968,7 +972,15 @@ final class BlastPlayer {
         t.ref = pixels.clone();
         t.w = shotW;
         t.h = shotH;
-        t.board = r.board;
+        ScreenFeed f = feed();
+        if (f != null) {
+            // the screen as it is now (earlier pieces of the set are on the board already)
+            int[] size = new int[2];
+            int[] now = f.frame(null, size);
+            if (now != null && size[0] == t.w && size[1] == t.h) t.ref = now;
+        }
+        t.board = boardBefore;
+        t.empty = r.emptyColor;
         t.skipAbove = hud.bottomOnScreen();
         t.color = BlastVision.pieceColor(t.ref, t.w, t.h, s);
         // the finder measures the piece's centre of mass, so compare with the same point of the target
@@ -1169,8 +1181,21 @@ final class BlastPlayer {
                         exp[0], exp[1], seen == null ? Float.NaN : seen[0], seen == null ? Float.NaN : seen[1], fx, fy);
             }
         }
+        int[] ghost = null;
+        if (!failed && !t.measuring) {
+            try {
+                ghost = new BlastVision(cur, t.w, t.h).findGhost(t.g, t.board, t.move.piece.mask, t.color, t.empty);
+            } catch (Exception ignored) {
+            }
+            if (t.rec != null)
+                t.rec.line("  ghost: " + (ghost == null ? "none" : "row " + ghost[0] + " col " + ghost[1]) + " (target row " + t.move.row + " col " + t.move.col + ")");
+        }
         float[] s2 = seen;
-        main.post(() -> shot(t, s2, failed));
+        int[] g2 = ghost;
+        main.post(() -> {
+            t.ghost = g2;
+            shot(t, s2, failed);
+        });
     }
 
     /**
@@ -1224,6 +1249,10 @@ final class BlastPlayer {
             return;
         }
         float cell = t.g.cell;
+        if (!t.measuring && t.ghost != null) {
+            ghostStep(t, cell);
+            return;
+        }
         if (t.seen == null) {
             // can't see it (not picked up yet, or the screen was mid-animation): look again
             if (++t.missing >= 3) {
@@ -1273,7 +1302,9 @@ final class BlastPlayer {
         t.steps++;
         if (t.rec != null)
             t.rec.line(String.format(Locale.US, "  -> off by %.2f rows, %.2f cols | drag now: %s", er, ec, drag));
-        if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED) {
+        // no ghost seen: with the live feed, look a couple more times for it before going by the held piece alone
+        boolean waitForGhost = feed() != null && t.steps < 3;
+        if (Math.abs(er) < ALIGNED && Math.abs(ec) < ALIGNED && !waitForGhost) {
             Prefs.setBlastDrag(svc, drag.save());
             // only a clearly-right first look counts towards trusting drags without checking
             if (t.steps == 1 && pending != null && Math.abs(er) < 0.3f && Math.abs(ec) < 0.3f) pending.firstLook = true;
@@ -1288,6 +1319,38 @@ final class BlastPlayer {
         // move the finger by what moves the piece that far (the game moves it k times the finger)
         float[] d = drag.fingerMove(-ec * cell, -er * cell);
         moveTo(t, t.x + d[0], t.y + d[1], 80, true, ok -> {
+            if (ok) hold(t);
+            else cancelled(t);
+        });
+    }
+
+    /**
+     * The game's ghost shows exactly which cells the piece lands on if you let go now: on the
+     * target, let go; otherwise slide by exactly the cells it's off (the game moves the piece k
+     * times the finger) and look again.
+     */
+    private void ghostStep(Track t, float cell) {
+        t.missing = 0;
+        int dr = t.move.row - t.ghost[0], dc = t.move.col - t.ghost[1];
+        if (t.seen != null) {
+            // keep the drag model in step from where the held piece really is
+            drag.refine(t.x, t.y, t.g.cx(t.seen[1]), t.g.cy(t.seen[0]), t.f0x, t.f0y, t.p0x, t.p0y, cell);
+        }
+        if (dr == 0 && dc == 0) {
+            if (t.rec != null) t.rec.line("  ghost on target -> let go");
+            Prefs.setBlastDrag(svc, drag.save());
+            if (t.steps == 0 && pending != null) pending.firstLook = true;
+            letGo(t, true);
+            return;
+        }
+        if (++t.steps >= MAX_STEPS) {
+            letGo(t, false);
+            return;
+        }
+        hud.status(null, "Move " + (moves + 1 + chainDone) + " · lining it up");
+        float[] d = drag.fingerMove(dc * cell, dr * cell);
+        t.ghost = null;
+        moveTo(t, t.x + d[0], t.y + d[1], 60, true, ok -> {
             if (ok) hold(t);
             else cancelled(t);
         });

@@ -495,6 +495,86 @@ public final class BlastVision {
         return 0xFF000000 | (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n);
     }
 
+    // ------------------------------------------------------------------ the landing ghost
+
+    /** How a board cell looks while a piece is held: still empty, the see-through ghost, or under the held piece. */
+    private static final int EMPTY_LOOK = 0, GHOST_LOOK = 1, PIECE_LOOK = 2, OTHER_LOOK = 3;
+
+    /**
+     * While a piece is held over the board, the game draws a see-through copy of it (the "ghost")
+     * on the exact cells it would land on if you let go now. Finding that ghost says precisely where
+     * the piece goes: no fractions of a cell, no guessing.
+     *
+     * Each cell that was empty before the pickup is compared with the empty colour and the piece's
+     * colour: about halfway between them is the ghost, all the way is the held piece itself (drawn
+     * higher up, it can hide part of the ghost). The ghost is where the piece's shape fits on cells
+     * that are ghost or hidden by the held piece, with as many ghost cells as possible.
+     *
+     * @param board      the board before the pickup
+     * @param mask       the piece's cells, top-left at row 0 col 0 (bit r * 8 + c)
+     * @param pieceColor the piece's colour in the tray
+     * @param emptyColor the colour of an empty cell
+     * @return {row, col} of the ghost's top-left cell, or null if there's no clear ghost
+     */
+    int[] findGhost(Grid g, long board, long mask, int pieceColor, int emptyColor) {
+        int[] look = new int[64];
+        int st = Math.max(1, (int) (g.cell / 14));
+        int er = red(emptyColor), eg = green(emptyColor), eb = blue(emptyColor);
+        float dr = red(pieceColor) - er, dg = green(pieceColor) - eg, db = blue(pieceColor) - eb;
+        float len2 = dr * dr + dg * dg + db * db;
+        if (len2 < 60 * 60) return null; // the piece looks too much like the board to tell
+        for (int i = 0; i < 64; i++) {
+            if ((board >>> i & 1L) != 0) {
+                look[i] = OTHER_LOOK;
+                continue;
+            }
+            int r = i / 8, c = i % 8;
+            int m = medianIn(Math.round(g.cx(c + 0.25f)), Math.round(g.cy(r + 0.25f)), Math.round(g.cx(c + 0.75f)), Math.round(g.cy(r + 0.75f)), st);
+            float vr = red(m) - er, vg = green(m) - eg, vb = blue(m) - eb;
+            float a = (vr * dr + vg * dg + vb * db) / len2;          // 0: empty, 1: the piece's colour
+            float or = vr - a * dr, og = vg - a * dg, ob = vb - a * db; // how far off that line
+            float off = (float) Math.sqrt(or * or + og * og + ob * ob);
+            if (off > 45 + 0.25f * Math.sqrt(len2)) look[i] = OTHER_LOOK;
+            else if (a < 0.18f) look[i] = EMPTY_LOOK;
+            else if (a < 0.8f) look[i] = GHOST_LOOK;
+            else look[i] = PIECE_LOOK;
+        }
+        int pw = 0, ph = 0, cells = Long.bitCount(mask);
+        for (int i = 0; i < 64; i++)
+            if ((mask >>> i & 1L) != 0) {
+                pw = Math.max(pw, i % 8 + 1);
+                ph = Math.max(ph, i / 8 + 1);
+            }
+        int ghostsAll = 0;
+        for (int v : look) if (v == GHOST_LOOK) ghostsAll++;
+        if (ghostsAll == 0) return null;
+        int bestScore = Integer.MIN_VALUE, bestR = -1, bestC = -1, bestGhosts = 0;
+        for (int r = 0; r + ph <= 8; r++)
+            for (int c = 0; c + pw <= 8; c++) {
+                long spot = mask << (r * 8 + c);
+                if ((spot & board) != 0) continue;
+                int ghosts = 0;
+                boolean fits = true;
+                for (int i = 0; i < 64 && fits; i++) {
+                    if ((spot >>> i & 1L) == 0) continue;
+                    if (look[i] == GHOST_LOOK) ghosts++;
+                    else if (look[i] != PIECE_LOOK) fits = false;
+                }
+                if (!fits || ghosts == 0) continue;
+                int score = ghosts * 2 - (ghostsAll - ghosts); // ghost cells left over count against it
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestR = r;
+                    bestC = c;
+                    bestGhosts = ghosts;
+                }
+            }
+        if (bestR < 0) return null;
+        // enough of the ghost must be visible, and not much ghost-looking left elsewhere
+        if (bestGhosts * 3 < cells || ghostsAll - bestGhosts > Math.max(1, bestGhosts / 2)) return null;
+        return new int[]{bestR, bestC};
+    }
+
     private int[] medianBuf = new int[64];
 
     /** Per-channel median colour of the points in a rectangle, every step pixels. */
