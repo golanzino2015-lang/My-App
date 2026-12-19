@@ -10,12 +10,16 @@ import subprocess
 import sys
 
 INDEX = "https://download.pytorch.org/whl/"
-# CUDA builds offered for the pinned PyTorch version, newest first, with the lowest NVIDIA
-# driver CUDA version each needs and the oldest GPU generation (compute capability) it supports.
+# CUDA builds offered for PyTorch 2.16.0, newest first, as listed on
+# https://pytorch.org/get-started/locally/ and https://download.pytorch.org/whl/torch/ (checked 2026-12-19):
+#   pip3 install torch --index-url https://download.pytorch.org/whl/cu135   (also cu134, cu132, cpu)
+# Each entry: (build, lowest driver CUDA version that runs it, oldest GPU compute capability).
+# CUDA 13 builds run on any driver that supports CUDA 13.0 or newer (minor-version
+# compatibility) and support GPUs from the Turing generation (compute capability 7.5) on.
 CUDA_BUILDS = [
-    ("cu130", (13, 0), (7, 5)),
-    ("cu128", (12, 8), (7, 0)),
-    ("cu126", (12, 6), (5, 0)),
+    ("cu135", (13, 5), (7, 5)),
+    ("cu134", (13, 4), (7, 5)),
+    ("cu132", (13, 0), (7, 5)),
 ]
 
 
@@ -54,9 +58,12 @@ def choose():
     for tag, need, oldest in CUDA_BUILDS:
         if cuda >= need and (cap == (0, 0) or cap >= oldest):
             return INDEX + tag, f"{name} (driver supports CUDA {cuda[0]}.{cuda[1]}): installing the {tag} GPU version"
+    if cap != (0, 0) and cap < CUDA_BUILDS[-1][2]:
+        return INDEX + "cpu", (f"{name} is too old for this PyTorch version (compute capability "
+                               f"{cap[0]}.{cap[1]}, at least 7.5 is needed); installing the CPU version")
     return INDEX + "cpu", (f"{name} found, but its driver (CUDA {cuda[0]}.{cuda[1]}) is too old for PyTorch; "
-                           f"installing the CPU version. Update the NVIDIA driver and delete the .venv folder "
-                           f"to get GPU training")
+                           f"installing the CPU version. Update the NVIDIA driver (it must support CUDA 13) "
+                           f"and delete the .venv folder to get GPU training")
 
 
 def check():
