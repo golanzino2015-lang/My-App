@@ -13,7 +13,7 @@ try:
     import tokenizers  # noqa: F401
     import torch  # noqa: F401
 except ImportError as exc:
-    print(f"A required package is missing ({exc.name}); run START.bat (Windows) or start.sh (Linux) to install it.")
+    print(f"A required package is missing ({exc.name}); delete the .venv folder and start MyBrain again (MyBrain.exe or START.bat on Windows, start.sh on Linux) to reinstall it.")
     sys.exit(1)
 
 from mybrain.app import main

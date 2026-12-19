@@ -8,28 +8,38 @@ set "TORCH_VERSION=2.16.0"
 set "VENV=.venv"
 set "VPY=%VENV%\Scripts\python.exe"
 set "MARKER=%VENV%\mybrain-installed.txt"
+rem "START.bat setup" (used by MyBrain.exe) only sets everything up and does not start brain.py.
+set "MODE=%~1"
 
 if exist "%VPY%" if exist "%MARKER%" (
     fc /b requirements.txt "%MARKER%" >nul 2>&1
-    if not errorlevel 1 goto run
+    if not errorlevel 1 goto installed
 )
 
-rem ---- 1. Find Python 3.11 or newer
-set "PY="
-for %%C in ("py -3.13" "py -3.12" "py -3.11" "py -3.14" "py -3" "python" "python3") do (
-    if not defined PY (
-        %%~C -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
-        if not errorlevel 1 set "PY=%%~C"
-    )
-)
-if not defined PY (
-    echo.
-    echo Python 3.11 or newer was not found.
-    echo Get it from https://www.python.org/downloads/ and tick "Add python.exe to PATH" during setup,
-    echo then double-click START.bat again.
-    goto fail
-)
-for /f "delims=" %%V in ('%PY% --version') do echo Using %%V
+rem ---- 1. Find Python 3.11 or newer (and offer to install it)
+call :findpython
+if defined PY goto havepython
+echo.
+echo Python 3.11 or newer was not found on this PC.
+where winget >nul 2>&1
+if errorlevel 1 goto nopython
+choice /c YN /m "Install Python 3.13 now? It is free, from python.org, installed with winget"
+if errorlevel 2 goto nopython
+winget install -e --id Python.Python.3.13 --scope user --accept-package-agreements --accept-source-agreements
+if errorlevel 1 winget install -e --id Python.Python.3.13 --accept-package-agreements --accept-source-agreements
+call :findpython
+if defined PY goto havepython
+echo.
+echo Python could not be found after the install. If the install worked, close this window
+echo and start MyBrain again; if not, get Python from https://www.python.org/downloads/
+goto fail
+:nopython
+echo Get it from https://www.python.org/downloads/ and tick "Add python.exe to PATH" during setup,
+echo then start MyBrain again.
+goto fail
+:havepython
+<nul set /p "=Using "
+%PY% --version
 
 rem ---- 2. Create .venv the first time
 if not exist "%VPY%" (
@@ -80,8 +90,10 @@ if errorlevel 1 (
 "%VPY%" tools\torch_choice.py --check
 copy /y requirements.txt "%MARKER%" >nul
 
+:installed
+if /i "%MODE%"=="setup" exit /b 0
+
 rem ---- 5. Start MyBrain
-:run
 echo.
 "%VPY%" brain.py
 if errorlevel 1 (
@@ -96,3 +108,20 @@ echo.
 echo Press any key to close this window.
 pause >nul
 exit /b 1
+
+rem ---- Sets PY to a Python 3.11+ command, or leaves it empty.
+:findpython
+set "PY="
+for %%C in ("py -3.13" "py -3.12" "py -3.11" "py -3.14" "py -3" "python" "python3") do (
+    if not defined PY (
+        %%~C -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+        if not errorlevel 1 set "PY=%%~C"
+    )
+)
+if defined PY exit /b 0
+rem Fresh installs are not on PATH in this window yet: look in the usual folders too.
+for %%V in (313 312 311 314) do (
+    if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" set "PY="%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe""
+    if not defined PY if exist "%ProgramFiles%\Python%%V\python.exe" set "PY="%ProgramFiles%\Python%%V\python.exe""
+)
+exit /b 0

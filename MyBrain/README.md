@@ -9,16 +9,24 @@ this program.
 
 ## Starting
 
-- **Windows 11:** double-click `START.bat`.
+- **Windows 10/11:** double-click `MyBrain.exe` (or `START.bat`, which does the same).
+  Keep it inside the `MyBrain` folder. If Windows says "Windows protected your PC", click
+  **More info**, then **Run anyway** (the exe is not signed with a paid certificate).
 - **Linux:** run `./start.sh` in a terminal.
 
 The first start takes a few minutes: it finds Python 3.11 or newer, creates a `.venv` folder,
 installs PyTorch (the GPU version if you have an NVIDIA graphics card, otherwise the CPU
 version) and the other packages. Later starts go straight to the menu.
 
-You need Python 3.11 or newer from https://www.python.org/downloads/ (on Windows, tick
-"Add python.exe to PATH" during setup). About 5 GB of free disk space is needed for the
-program, plus space for text and checkpoints (MyBrain tells you how much before it starts).
+Python 3.11 or newer is needed. On Windows, if it is missing, MyBrain asks whether to install
+Python 3.13 for you (with `winget`, which comes with Windows 11). You can also get it yourself
+from https://www.python.org/downloads/ and tick "Add python.exe to PATH" during setup. About
+5 GB of free disk space is needed for the program, plus space for text and checkpoints
+(MyBrain tells you how much before it starts).
+
+`MyBrain.exe` is a small starter (about 60 KB). It does not contain Python or the brain: it
+runs the same setup as `START.bat` the first time, then starts the program in its window. Its
+source is in `tools/launcher/`, and `tools/launcher/build.sh` rebuilds it.
 
 When it starts you see something like:
 

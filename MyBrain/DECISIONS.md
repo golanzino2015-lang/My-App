@@ -72,6 +72,8 @@ Normal choices made while building MyBrain, each with one line of reasoning.
 - **If the PyTorch download index fails, the scripts fall back to the normal PyPI package.** Better a working (maybe CPU-only) install than a dead start; the start screen then says if the GPU is not used.
 - **`numpy` is pinned to 2.4.6, not 2.5.x.** 2.5 dropped Python 3.11 wheels, and the spec requires 3.11 to work.
 - **The scripts note a finished install in `.venv/mybrain-installed.txt` (a copy of `requirements.txt`).** Later starts skip straight to `brain.py`, and reinstall only when the requirements change.
+- **`MyBrain.exe` is a small C starter, not a frozen Python program.** A one-file exe with PyTorch inside would be several GB and unpack itself on every start; the starter runs `START.bat setup` when needed and then `.venv\Scripts\python.exe brain.py` directly, which also avoids cmd's "Terminate batch job (Y/N)?" after Ctrl+C.
+- **On Windows, a missing Python is installed with `winget` (Python 3.13, per-user) only after asking Y/N.** Saves a manual download; 3.13 has PyTorch 2.16 wheels.
 
 ## Screen numbers
 - **"running" on the training panel is wall-clock time of the run without pauses, summed over all sessions.** Compute-only time looked too low compared to the clock.
