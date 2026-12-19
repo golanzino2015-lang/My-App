@@ -1,0 +1,12 @@
+# Created by START.bat / start.sh and by MyBrain while it runs
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+runs/
+brains/
+logs/
+cache/
+settings.json
+data/*
+!data/.gitkeep
