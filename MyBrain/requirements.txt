@@ -1,0 +1,9 @@
+# MyBrain packages with fixed versions (checked for Python 3.11 to 3.14 on Windows and Linux).
+# PyTorch is installed separately by START.bat / start.sh (version 2.16.0), with the GPU build
+# that matches your NVIDIA driver, or the CPU build when there is no NVIDIA GPU.
+numpy==2.4.6
+tokenizers==0.23.3
+datasets==5.2.0
+rich==15.0.0
+psutil==7.2.2
+pytest==9.2.0

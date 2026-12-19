@@ -74,10 +74,12 @@ class LiveScreen(_Base):
         self.render_seconds = 0.0
         self.render_count = 0
         self.loss_ema = None
-        self.started = time.monotonic()
+        self.trainer = None
+        self.paused = False
 
     def start(self, trainer) -> None:
         from rich.live import Live
+        self.trainer = trainer
         self.live = Live(self._render(trainer, None, False), console=self.console, auto_refresh=False,
                          transient=False, redirect_stdout=False, redirect_stderr=False)
         self.live.start()
@@ -89,6 +91,7 @@ class LiveScreen(_Base):
         now = time.monotonic()
         if loss_ema is not None:
             self.trend(trainer.state.step, loss_ema, trainer.plan.total_steps)
+        self.paused = paused
         if self.live is None or now < self.next_due:
             return
         t0 = time.perf_counter()
@@ -104,6 +107,8 @@ class LiveScreen(_Base):
     def stop(self) -> None:
         if self.live is not None:
             try:
+                if self.trainer is not None:   # leave the final numbers on screen
+                    self.live.update(self._render(self.trainer, self.loss_ema, False), refresh=True)
                 self.live.stop()
             finally:
                 self.live = None
@@ -123,10 +128,10 @@ class LiveScreen(_Base):
         head = Table.grid(expand=True)
         head.add_column(ratio=1)
         head.add_column(justify="right")
-        status = "PAUSED" if paused else f"running {fmt_clock(st.train_seconds)}"
+        status = "PAUSED" if paused else f"running {fmt_clock(st.run_seconds)}"
         head.add_row(Text(f"Training {info['name']} ({info['size']}, {fmt_count(info['params'])})", style="bold"),
                      Text(status, style="yellow" if paused else ""))
-        head.add_row(f"{_bar(frac)} {frac * 100:.0f}%", self.time_left(tr))
+        head.add_row(Text(f"{_bar(frac)} {frac * 100:.0f}%"), Text(self.time_left(tr)))
 
         g = Table.grid(padding=(0, 2))
         g.add_column(min_width=15)
@@ -163,7 +168,7 @@ class LiveScreen(_Base):
         if c.help_visible:
             parts.append(Text(
                 "C: stop, save and make the zip     C twice within 2 s: save only (zip at next start)\n"
-                "P: pause / continue (GPU idle)     S: save a checkpoint now\n"
+                "P: pause / continue                S: save a checkpoint now\n"
                 "T: write a sample now              H: hide this help\n"
                 "You can also type /stop, /exit, /pause, /save or /sample and press Enter.", style="dim"))
         parts.append(Text("[C] stop  [P] pause  [S] save  [T] sample  [H] help", style="cyan"))

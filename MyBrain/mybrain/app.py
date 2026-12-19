@@ -229,24 +229,25 @@ class App:
         if not files:
             self.say("There are no saved brains yet; type /train to make one.")
         else:
-            t = Table(box=None, padding=(0, 2))
-            for col in ("#", "name", "size", "parameters", "words learned", "date", "val loss", "zip"):
-                t.add_column(col, justify="right" if col in ("#", "parameters", "words learned", "val loss", "zip") else "left")
+            t = Table(box=None, padding=(0, 1))
+            for col in ("#", "name", "size", "params", "words", "val loss", "zip", "date"):
+                t.add_column(col, no_wrap=True, justify="right" if col in ("#", "params", "words", "val loss", "zip") else "left")
             for i, p in enumerate(files, start=1):
                 cfg, stats = peek_brain(p)
                 name = p.name.replace(".brain.zip", "")
                 mark = " *" if name == self.loaded_name else ""
+                zip_size = fmt_bytes(p.stat().st_size)
                 if not cfg:
-                    t.add_row(str(i), name + mark, "?", "?", "?", "?", "?", fmt_bytes(p.stat().st_size))
+                    t.add_row(str(i), name + mark, "?", "?", "?", "?", zip_size, "unreadable")
                     continue
                 params = count_parameters(ModelConfig.from_dict(cfg))
-                size = (stats.get("size") or "?") + (" (taught)" if stats.get("taught") else "")
+                size = (stats.get("size") or "?") + (" chat" if stats.get("taught") else "")
                 words = stats.get("words_learned")
                 val = stats.get("val_loss")
-                date = (stats.get("exported") or "")[:16].replace("T", " ")
-                t.add_row(str(i), name + mark, size, f"{params:,}", fmt_count(words) if words else "-", date,
+                date = (stats.get("exported") or "")[:10]
+                t.add_row(str(i), name + mark, size, fmt_count(params), fmt_count(words) if words else "-",
                           f"{val:.3f}" if isinstance(val, (int, float)) else "-",
-                          f"{fmt_bytes(p.stat().st_size)} ({stats.get('bits', '?')} bit)")
+                          f"{zip_size} {stats.get('bits', '?')}b", date)
             self.console.print(t)
             self.say("* = loaded. Type /load <number or name> to load another.")
         unf = unfinished_runs(self.paths, kind=None)
@@ -468,15 +469,17 @@ class App:
         shown.append(brain.name)
         self.settings.save()
 
-    def _stream_answer(self, pieces) -> bool:
-        """Print pieces as they come. Returns False if Ctrl+C stopped the answer."""
+    def _stream_answer(self, pieces, start_col: int = 0) -> bool:
+        """Print pieces as they come, wrapping at spaces. Returns False if Ctrl+C stopped the answer."""
+        wrap = _Wrapper(self.console, start_col)
         try:
             for piece in pieces:
-                self.console.print(piece, end="", markup=False, highlight=False, soft_wrap=True)
-                self.console.file.flush()
+                wrap.add(piece)
+            wrap.flush()
             self.say("")
             return True
         except KeyboardInterrupt:
+            wrap.flush()
             self.say(" [stopped]")
             return False
 
@@ -490,7 +493,7 @@ class App:
             from .generate import ChatSession
             self.chat_session = ChatSession(brain, self.settings)
         self.console.print(f"{brain.name}: ", end="", style="bold", markup=False)
-        self._stream_answer(self.chat_session.reply(text))
+        self._stream_answer(self.chat_session.reply(text), start_col=len(brain.name) + 2)
         return True
 
     def cmd_chat(self, cmd: Command):
@@ -544,7 +547,7 @@ class App:
                 continue
             self.console.print(f"{brain.name}: ", end="", style="bold", markup=False)
             try:
-                finished = self._stream_answer(self.chat_session.reply(s))
+                finished = self._stream_answer(self.chat_session.reply(s), start_col=len(brain.name) + 2)
             except KeyboardInterrupt:
                 finished = False
             if not finished:
@@ -560,7 +563,50 @@ class App:
         brain = self.require_brain()
         from .generate import write_stream
         self.console.print(cmd.text, end="", style="bold", markup=False, highlight=False)
-        self._stream_answer(write_stream(brain, cmd.text, self.settings))
+        self._stream_answer(write_stream(brain, cmd.text, self.settings), start_col=len(cmd.text.splitlines()[-1]))
+
+
+class _Wrapper:
+    """Streams text to the console and breaks lines at spaces instead of inside words."""
+
+    def __init__(self, console, col: int = 0):
+        self.console = console
+        self.width = max(20, console.width - 1)
+        self.col = col
+        self.word = ""
+
+    def _out(self, s: str) -> None:
+        self.console.file.write(s)
+        self.console.file.flush()
+
+    def add(self, piece: str) -> None:
+        for ch in piece:
+            if ch == "\n":
+                self.flush()
+                self._out("\n")
+                self.col = 0
+            elif ch == " ":
+                self.flush()
+                if self.col >= self.width:
+                    self._out("\n")
+                    self.col = 0
+                elif self.col > 0:
+                    self._out(" ")
+                    self.col += 1
+            else:
+                self.word += ch
+                if len(self.word) >= self.width:
+                    self.flush()
+
+    def flush(self) -> None:
+        if not self.word:
+            return
+        if self.col + len(self.word) > self.width and self.col > 0:
+            self._out("\n")
+            self.col = 0
+        self._out(self.word)
+        self.col += len(self.word)
+        self.word = ""
 
 
 def _folder_size(folder: Path) -> int:

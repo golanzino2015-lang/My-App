@@ -100,7 +100,8 @@ class TrainState:
     bad_checks: int = 0
     lr_scale: float = 1.0
     nan_restarts: int = 0
-    train_seconds: float = 0.0
+    train_seconds: float = 0.0       # time spent in training steps
+    run_seconds: float = 0.0         # all time in the training loop except pauses
     last_val: float | None = None
     first_val: float | None = None
     val_history: list = field(default_factory=list)
@@ -398,6 +399,7 @@ class Trainer:
                              "learning_rate", "tokens_per_second", "micro_batch", "accum"])
         session_start = time.monotonic()
         last_tick = time.monotonic()
+        last_wall = last_tick
         last_flush = last_tick
         self._speed.append((last_tick, self.state.tokens_seen))
         if self.state.step == 0 and not self.store.path("latest.pt").exists():
@@ -427,7 +429,9 @@ class Trainer:
                     while c.messages:
                         self.screen.print(c.messages.popleft())
                 if c.paused:
+                    self.state.run_seconds += time.monotonic() - last_wall
                     self._pause_loop(say)
+                    last_wall = time.monotonic()
                     last_tick = time.monotonic()
                     self._speed.clear()
                     self._speed.append((last_tick, self.state.tokens_seen))
@@ -459,7 +463,8 @@ class Trainer:
                 self.state.step += 1
                 self.state.tokens_seen += p.tokens_per_step
                 self.state.train_seconds += now - last_tick
-                last_tick = now
+                self.state.run_seconds += now - last_wall
+                last_tick = last_wall = now
                 self.state.recent_losses = (self.state.recent_losses + [loss])[-50:]
                 self.losses_this_session.append((self.state.step, loss))
                 loss_ema = loss if loss_ema is None else 0.9 * loss_ema + 0.1 * loss
@@ -524,7 +529,8 @@ class Trainer:
         self._sync()
         if self.device == "cuda":
             torch.cuda.empty_cache()
-        self.screen.print("Paused: the GPU is idle. Press P to continue.")
+        what = "the GPU is idle" if self.device == "cuda" else "the CPU is idle"
+        self.screen.print(f"Paused: {what}. Press P to continue.")
         while c.paused and not c.stop_requested and not c.emergency.is_set():
             if c.save_requested:
                 c.save_requested = False
