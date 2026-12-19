@@ -24,8 +24,10 @@ from https://www.python.org/downloads/ and tick "Add python.exe to PATH" during 
 5 GB of free disk space is needed for the program, plus space for text and checkpoints
 (MyBrain tells you how much before it starts).
 
-`MyBrain.exe` is a small starter (about 60 KB). It does not contain Python or the brain: it
-runs the same setup as `START.bat` the first time, then starts the program in its window. Its
+`MyBrain.exe` is a small starter (about 65 KB). It does not contain Python or the brain: it
+runs the same setup as `START.bat` the first time, then starts the program in its window.
+You can also download only `MyBrain.exe`, put it in an empty folder and open it: it offers to
+download MyBrain (about 1 MB from GitHub) into a `MyBrain` folder next to it. Its
 source is in `tools/launcher/`, and `tools/launcher/build.sh` rebuilds it.
 
 When it starts you see something like:
