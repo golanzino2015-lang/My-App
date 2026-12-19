@@ -36,7 +36,7 @@ Normal choices made while building MyBrain, each with one line of reasoning.
 - **The overfit warning is shown when a forced size has more parameters than the text has tokens.**
 
 ## Training
-- **The peak learning rates are the ones from the spec (1e-3, 8e-4, 6e-4, 4e-4), not tuned.** On the CPU here only `tiny` could be trained long enough to compare, and it learned well with 1e-3; tuning the larger sizes needs a GPU.
+- **The peak learning rates are the ones from the spec (1e-3, 8e-4, 6e-4, 4e-4), not tuned.** No other values were tried: `tiny` learned steadily with 1e-3 in the real test, and tuning the larger sizes needs a GPU.
 - **Total batch:** about 1/500 of the training tokens, at most 32K/64K/128K/256K tokens for tiny/small/medium/large, at least one sequence. This gives at least ~500 steps per pass for small texts and normal batches for big ones.
 - **CPU micro-batch: at most 8,192 tokens.** Keeps one step short so C reacts quickly; CPUs gain nothing from bigger batches.
 - **GPU micro-batch: the largest power of two (up to the total batch) whose measured peak memory leaves 10% of VRAM free.**
