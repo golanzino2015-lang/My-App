@@ -180,3 +180,4 @@ It is a real language model that you trained yourself, which is the fun part.
 - `data/`: your own text. `runs/`: training work and checkpoints. `brains/`: finished brain zips.
 - `logs/error.log`: details of problems. `DATA_SOURCES.md`: where the text came from and its license.
 - `DECISIONS.md`: the choices made while building MyBrain, and why.
+- `ACCEPTANCE.md`: real results of the acceptance checks (speeds, losses, sizes).
