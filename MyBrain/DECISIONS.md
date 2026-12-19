@@ -65,3 +65,13 @@ Normal choices made while building MyBrain, each with one line of reasoning.
 - **The live panel is drawn from the training loop itself, at most every 0.25 s, and waits 100 times as long as the last drawing took.** That caps drawing at about 1% of the time by construction.
 - **During training you can also type `/stop`, `/exit`, `/pause`, `/save` or `/sample` and press Enter.** Makes `/stop` and `/exit` meaningful while training.
 - **Linux uses `tty.setcbreak`**, which keeps Ctrl+C working as a signal while single keys arrive without Enter.
+
+## Start scripts
+- **PyTorch is pinned to 2.16.0 and the CUDA build is picked from the driver: cu135 (driver for CUDA 13.5+), cu134, or cu132 (CUDA 13.0+).** These are the builds listed for 2.16 on pytorch.org and download.pytorch.org (checked 2026-12-19); older drivers and GPUs older than compute capability 7.5 get the CPU build with a message.
+- **If the PyTorch download index fails, the scripts fall back to the normal PyPI package.** Better a working (maybe CPU-only) install than a dead start; the start screen then says if the GPU is not used.
+- **`numpy` is pinned to 2.4.6, not 2.5.x.** 2.5 dropped Python 3.11 wheels, and the spec requires 3.11 to work.
+- **The scripts note a finished install in `.venv/mybrain-installed.txt` (a copy of `requirements.txt`).** Later starts skip straight to `brain.py`, and reinstall only when the requirements change.
+
+## Screen numbers
+- **"running" on the training panel is wall-clock time of the run without pauses, summed over all sessions.** Compute-only time looked too low compared to the clock.
+- **"Words learned" is shown against the planned total (text words x planned passes).** "5.9M / 2.0M" in pass 3 looked like a bug.

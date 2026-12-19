@@ -45,7 +45,8 @@ Type `/train` and press Enter. MyBrain then does everything by itself:
 6. trains, with a live screen that shows the progress.
 
 Want something quick to try? `/train size=tiny words=2m` trains a tiny brain on 2 million
-words; on a CPU that takes about 10 minutes.
+words. In our test on a 4-thread cloud CPU it trained for about 7 minutes (3 passes);
+a GPU is much faster.
 
 ### Your own text
 

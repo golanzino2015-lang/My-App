@@ -224,10 +224,18 @@ def choose_validation(hashes: list[str], seed: int, fraction: float = VALIDATION
 
 # ----------------------------------------------------------------------------- dataset download
 
-def check_dataset_online(spec: dict, timeout: float = 20.0) -> dict:
-    """Verify the dataset exists and read its license. Raises ConnectionError if offline."""
+def _quiet_hub() -> None:
+    """Keep download library messages (progress bars, "set a HF_TOKEN" hints) off the screen."""
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+    os.environ.setdefault("HF_DATASETS_DISABLE_PROGRESS_BARS", "1")
+    from huggingface_hub.utils import logging as hub_logging
+    hub_logging.set_verbosity_error()
+
+
+def check_dataset_online(spec: dict, timeout: float = 20.0) -> dict:
+    """Verify the dataset exists and read its license. Raises ConnectionError if offline."""
+    _quiet_hub()
     from huggingface_hub import HfApi
     try:
         info = HfApi().dataset_info(spec["repo"], timeout=timeout)
@@ -252,7 +260,7 @@ def check_dataset_online(spec: dict, timeout: float = 20.0) -> dict:
 
 def stream_dataset(spec: dict, start: int) -> Iterator[str]:
     """Yield texts from the public dataset in streaming mode, skipping the first `start`."""
-    os.environ.setdefault("HF_DATASETS_DISABLE_PROGRESS_BARS", "1")
+    _quiet_hub()
     import datasets
     datasets.logging.set_verbosity_error()
     try:

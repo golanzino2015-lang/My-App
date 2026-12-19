@@ -139,8 +139,9 @@ class LiveScreen(_Base):
         g.add_column()
         g.add_row("Step", f"{fmt_int(st.step)} / {fmt_int(plan.total_steps)}", "")
         pass_no = min(plan.max_passes, getattr(tr.stream, "pass_idx", 0) + 1)
-        g.add_row("Words learned", f"{fmt_count(words)} / {fmt_count(info.get('text_words', 0))}",
-                  f"pass {pass_no} of {plan.max_passes}")
+        planned = plan.total_steps * plan.tokens_per_step / tpw if tpw else 0
+        g.add_row("Words learned", f"{fmt_count(words)} / {fmt_count(planned)}",
+                  f"pass {pass_no} of {plan.max_passes} over {fmt_count(info.get('text_words', 0))} words")
         if tps > 0:
             g.add_row("Speed", f"{fmt_int(tps)} tokens/s", f"{fmt_int(tps / tpw) if tpw else '?'} words/s")
         else:
