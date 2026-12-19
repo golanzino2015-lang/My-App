@@ -80,6 +80,8 @@ def check():
     elif has_gpu:
         print(f"PyTorch {torch.__version__} is installed but cannot use the NVIDIA GPU; training will use the CPU. "
               f"Updating the NVIDIA driver and deleting the .venv folder may fix this.")
+    elif torch.version.cuda:
+        print(f"PyTorch {torch.__version__} is installed; there is no NVIDIA GPU, so it runs on the CPU.")
     else:
         print(f"PyTorch {torch.__version__} is installed (CPU version).")
 
