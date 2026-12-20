@@ -1,0 +1,18 @@
+plugins {
+    id 'java-library'
+}
+
+// The engine is plain Java (no Android classes), so it runs and is tested on any computer.
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+test {
+    maxHeapSize = '2g'
+    testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
+}

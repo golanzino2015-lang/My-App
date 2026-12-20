@@ -7,6 +7,12 @@ only from the text you give it, or from a free public dataset it downloads. No r
 is used anywhere: the model, the training, the tokenizer and the file format are all part of
 this program.
 
+
+## Phone version
+
+There is also an Android app that trains and chats on the phone: see `../MyBrainPhone/README.md`.
+Brain files move between the phone and the PC in both directions.
+
 ## Starting
 
 - **Windows 10/11:** double-click `MyBrain.exe` (or `START.bat`, which does the same).

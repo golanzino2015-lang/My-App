@@ -52,7 +52,7 @@ Normal choices made while building MyBrain, each with one line of reasoning.
 
 ## Export
 - **`brains/<name>.brain.zip` is made from the newest weights when you stop (C, hours limit, crash), and from the best validation weights when training finishes.** After C you get what you just trained; a finished brain gets its best version.
-- **Zip compression is LZMA (`ZIP_LZMA`)**, the strongest in the standard library; bzip2 or deflate are used if a Python build lacks `lzma`. Windows Explorer cannot open LZMA zips, but MyBrain can on every platform.
+- **Zip compression is Deflate at level 9.** LZMA (the strongest in the standard library) was used first, but on a real brain it was only 0.5% smaller (1,379,414 vs 1,386,015 bytes), because trained weights look random. Deflate can be opened everywhere in this program, including the phone app (Java has no LZMA) and Windows Explorer. Older LZMA zips still open on the PC; `/export` rewrites one as Deflate.
 - **int4 values use -7..7 with a float16 scale per 32 values.** Symmetric and simple, about 4.5 bits per weight.
 - **The tied output layer is stored once** (it is the embedding).
 - **The quality check compares full-precision and zip loss on the same 32 validation windows, both in float32.** Measures only the compression effect.

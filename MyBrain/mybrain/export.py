@@ -55,19 +55,10 @@ _UNPACK_ERRORS = (zipfile.BadZipFile, EOFError, OSError, RuntimeError) + _decomp
 
 
 def zip_compression() -> int:
-    """The strongest standard-library zip compression that works on this Python."""
-    try:
-        import lzma  # noqa: F401  (only checks that it exists)
-        del lzma
-        return zipfile.ZIP_LZMA
-    except ImportError:
-        pass
-    try:
-        import bz2  # noqa: F401
-        del bz2
-        return zipfile.ZIP_BZIP2
-    except ImportError:
-        return zipfile.ZIP_DEFLATED
+    """Deflate at level 9: the strongest compression that every part of MyBrain can open, the
+    phone app (Java) and Windows Explorer included. LZMA was only 0.5% smaller on a real brain,
+    because trained weights look random. Older LZMA zips still open on the PC."""
+    return zipfile.ZIP_DEFLATED
 
 
 # ----------------------------------------------------------------------------- weights.bin
@@ -186,7 +177,7 @@ def write_brain_zip(path: Path, state_dict: dict, cfg: ModelConfig, tokenizer_js
     files["checksum.txt"] = "".join(f"{_sha256(data)}  {name}\n" for name, data in files.items()).encode("ascii")
     tmp = path.with_name(path.name + ".tmp")
     comp = zip_compression()
-    with zipfile.ZipFile(tmp, "w", compression=comp, compresslevel=9 if comp != zipfile.ZIP_LZMA else None) as zf:
+    with zipfile.ZipFile(tmp, "w", compression=comp, compresslevel=9) as zf:
         for name in MEMBERS:
             zf.writestr(name, files[name])
     with open(tmp, "rb+") as f:

@@ -1,0 +1,32 @@
+name: MyBrain phone app
+
+on:
+  push:
+    paths:
+      - 'MyBrainPhone/**'
+      - '.github/workflows/mybrain-phone.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: MyBrainPhone
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Test the engine and build the APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :engine:test :app:assembleRelease --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyBrain-phone-apk
+          path: MyBrainPhone/app/build/outputs/apk/release/app-release.apk

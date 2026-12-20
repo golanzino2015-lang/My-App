@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.mybrain.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.mybrain.app'
+        minSdk 26
+        targetSdk 35
+        // Minutes since 2026-01-01: every new build has a higher number, so it installs as an update.
+        versionCode((int) ((System.currentTimeMillis() - 1767225600000L) / 60000L))
+        versionName '1.0'
+    }
+
+    // One fixed key for every build, so a newer APK installs over an older one, whoever built it.
+    // The key is public on purpose (it only says "same app as before"); see DECISIONS.md.
+    signingConfigs {
+        mybrain {
+            storeFile file('mybrain.jks')
+            storePassword 'mybrain-public'
+            keyAlias 'mybrain'
+            keyPassword 'mybrain-public'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.mybrain
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.mybrain
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation project(':engine')
+}

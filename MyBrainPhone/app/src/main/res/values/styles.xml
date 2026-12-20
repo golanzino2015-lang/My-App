@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="MyBrainTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#7C6CF2</item>
+        <item name="android:colorPrimaryDark">#0F1115</item>
+        <item name="android:colorAccent">#7C6CF2</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#0F1115</item>
+        <item name="android:navigationBarColor">#0F1115</item>
+        <item name="android:textColorPrimary">#E8E8EE</item>
+        <item name="android:textColorSecondary">#9AA0AA</item>
+    </style>
+</resources>
