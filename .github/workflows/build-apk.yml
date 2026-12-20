@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,3 +27,13 @@ jobs:
         with:
           name: QuestionBubble-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      # A public download link that works without signing in:
+      # https://github.com/<owner>/<repo>/releases/download/latest-apk/MyApp.apk
+      - name: Publish APK as a release download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk MyApp.apk
+          gh release view latest-apk >/dev/null 2>&1 || gh release create latest-apk --title "Latest APK" --notes "Built automatically from the latest push." --prerelease --target "$GITHUB_SHA"
+          gh release upload latest-apk MyApp.apk --clobber
