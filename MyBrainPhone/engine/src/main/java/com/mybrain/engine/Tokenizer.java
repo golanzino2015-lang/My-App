@@ -21,9 +21,12 @@ public final class Tokenizer {
     public static final int END = 0, USER = 1, BRAIN = 2, PAD = 3;
 
     /** The GPT-2 / ByteLevel split rule: contractions, letters, numbers, other symbols, spaces. */
+    // Whitespace is spelled out (the Unicode White_Space characters) instead of using \\s with
+    // Pattern.UNICODE_CHARACTER_CLASS: Android does not support that flag, and plain \\s means
+    // different things on desktop Java and Android. \\p{L} and \\p{N} are Unicode on both.
     static final Pattern SPLIT = Pattern.compile(
-            "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)|\\s+",
-            Pattern.UNICODE_CHARACTER_CLASS);
+            "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^" + TextData.WS + "\\p{L}\\p{N}]+|[" + TextData.WS + "]+(?![^"
+                    + TextData.WS + "])|[" + TextData.WS + "]+");
 
     static final char[] BYTE_CHAR = new char[256];       // byte -> printable char
     static final int[] CHAR_BYTE = new int[512];          // printable char -> byte (or -1)

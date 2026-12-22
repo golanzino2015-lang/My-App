@@ -166,6 +166,10 @@ public final class Ui {
         if (e instanceof com.mybrain.engine.UserError) return e.getMessage();
         if (e instanceof OutOfMemoryError) return "The phone ran out of memory; close other apps or use a smaller brain.";
         App.logError("error", e);
-        return "Something went wrong (" + e.getClass().getSimpleName() + "); the details were written to logs/error.log.";
+        Throwable root = e;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String why = root.getClass().getSimpleName() + (root.getMessage() != null ? ": " + root.getMessage() : "");
+        if (why.length() > 160) why = why.substring(0, 160) + "...";
+        return "Something went wrong inside MyBrain (" + why + "); the details were written to logs/error.log.";
     }
 }

@@ -324,7 +324,7 @@ public final class BrainZip {
         }
         Map<String, String> sums = new HashMap<>();
         for (String line : new String(files.get("checksum.txt"), StandardCharsets.US_ASCII).split("\n")) {
-            String[] parts = line.trim().split("\\s+", 2);
+            String[] parts = line.trim().split("[ \\t]+", 2);
             if (parts.length == 2) sums.put(parts[1], parts[0]);
         }
         for (String name : MEMBERS) {

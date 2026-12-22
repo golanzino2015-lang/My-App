@@ -332,6 +332,16 @@ public class EngineTest {
         assertTrue(valText.isEmpty());
     }
 
+    // Android rejects regex flags such as UNICODE_CHARACTER_CLASS (the first phone run crashed on it).
+    @Test
+    public void patternsUseNoFlagsAndroidRejects() {
+        for (java.util.regex.Pattern p : new java.util.regex.Pattern[]{Tokenizer.SPLIT, TextData.SPACES, TextData.PARAGRAPH,
+                TextData.BROKEN, TextData.MOJIBAKE})
+            assertEquals(p.pattern(), 0, p.flags());
+        int[] ids = Tokenizer.train(Collections.nCopies(20, "a\u00a0b\u3000c  d\te"), 270, null, () -> false).encode("x\u00a0y\u3000z");
+        assertTrue(ids.length > 0);
+    }
+
     // 12. Teaching ignores the user's text in the loss.
     @Test
     public void teachIgnoresUserText() {

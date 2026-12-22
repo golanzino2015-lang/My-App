@@ -61,6 +61,11 @@ public final class TextData {
 
     // ------------------------------------------------------------------ cleaning
 
+    /** The Unicode White_Space characters, for use inside [...] in a pattern (same on desktop Java and Android). */
+    static final String WS = "\\t\\n\\u000b\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+    static final Pattern SPACES = Pattern.compile("[" + WS + "]+");
+    static final Pattern PARAGRAPH = Pattern.compile("\n[" + WS + "]*\n");
+
     static final Pattern BROKEN = Pattern.compile("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f\\ufffd\\ufeff\\u200b\\u200e\\u200f\\u2028\\u2029]");
     static final Pattern MOJIBAKE = Pattern.compile("(\u00e2\u20ac|\u00c3[\\x80-\\xbf]|\u00c3\u00a9|\u00c3\u00a8|\u00c2 )");
 
@@ -167,7 +172,7 @@ public final class TextData {
     /** Cuts a long text into pieces of at most maxWords words, at paragraph (then line) borders. */
     public static List<String> split(String text, int maxWords) {
         List<String> pieces = new ArrayList<>();
-        for (String para : text.split("\n\\s*\n")) {
+        for (String para : PARAGRAPH.split(text)) {
             if (words(para) > maxWords) { for (String line : para.split("\n")) pieces.add(line); }
             else pieces.add(para);
         }
@@ -178,7 +183,7 @@ public final class TextData {
             int w = words(piece);
             if (w == 0) continue;
             if (w > maxWords) {
-                String[] ws = strip(piece).split("\\s+");
+                String[] ws = SPACES.split(strip(piece));
                 for (int i = 0; i < ws.length; i += maxWords) {
                     if (!current.isEmpty()) { docs.add(String.join("\n\n", current)); current.clear(); count = 0; }
                     docs.add(String.join(" ", java.util.Arrays.copyOfRange(ws, i, Math.min(ws.length, i + maxWords))));

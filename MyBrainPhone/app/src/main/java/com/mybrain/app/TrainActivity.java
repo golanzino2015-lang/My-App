@@ -284,8 +284,9 @@ public class TrainActivity extends Activity {
         StringBuilder b = new StringBuilder();
         for (int k = Math.max(0, lines.size() - 60); k < lines.size(); k++) b.append(lines.get(k)).append('\n');
         if (!on) {
-            if (j.error != null) b.append("\n").append(j.error);
-            else if (j.resultName != null && !TrainService.KIND_BENCH.equals(j.kind)) b.append("\nTap \"Train a brain\" to continue it later, or go to Chat to talk to it.");
+            // An error is already the last line of the log (the service writes it there).
+            if (j.error == null && j.resultName != null && !TrainService.KIND_BENCH.equals(j.kind))
+                b.append("\nTap \"Train a brain\" to continue it later, or go to Chat to talk to it.");
         }
         log.setText(b.toString());
         if (!on && j.resultName != null && !TrainService.KIND_BENCH.equals(j.kind) && loadedFor != j) {
