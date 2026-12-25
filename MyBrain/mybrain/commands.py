@@ -11,10 +11,12 @@ from .model import SIZE_ORDER
 # name: (one-line help, usage, longer explanation with examples)
 COMMANDS: dict[str, tuple[str, str, str]] = {
     "train": ("Train a brain automatically (continues an unfinished one).",
-              "/train [new] [size=auto|tiny|small|medium|large] [words=50m] [hours=3] [name=bob]",
+              "/train [new] [size=auto|tiny|small|medium|large|xl] [words=50m] [hours=3] [name=bob]",
               "Does everything: checks your PC, gets text, makes the tokenizer, picks the size, measures the\n"
               "speed and trains with a live screen. If a training is unfinished, /train continues it.\n"
               "Keys while training: C stop and save, P pause, S save now, T sample, H help.\n"
+              "Sizes: tiny 1.4M, small 10M, medium 34M, large 98M, xl 1.03 billion parameters (xl needs an NVIDIA\n"
+              "card with 32 GB, like an RTX 5090, and about 1 billion words: /train new size=xl words=1b).\n"
               "Examples:\n  /train\n  /train new\n  /train size=tiny words=2m\n  /train size=large words=50m hours=3 name=bob"),
     "chatdata": ("Let Qwen and DeepSeek write conversations for your brain to learn from.",
                  "/chatdata [teacher=auto] [conversations=10000] [hours=3]",
@@ -150,7 +152,7 @@ def train_options(cmd: Command) -> dict:
         if size not in SIZE_ORDER + ["auto"]:
             close = suggest(size, SIZE_ORDER + ["auto"])
             hint = f" Did you mean size={close}?" if close else ""
-            raise UserError(f"size must be auto, tiny, small, medium or large.{hint}")
+            raise UserError(f"size must be auto, tiny, small, medium, large or xl.{hint}")
         out["size"] = size
     if "words" in o:
         words = parse_number(o["words"], "word count")

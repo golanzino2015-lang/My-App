@@ -11,7 +11,7 @@ def small_cfg(**kw):
 
 
 def test_parameter_counts_match_formula_and_spec():
-    expected = {"tiny": 1.4e6, "small": 10e6, "medium": 34e6, "large": 98e6}
+    expected = {"tiny": 1.4e6, "small": 10e6, "medium": 34e6, "large": 98e6, "xl": 1.03e9}
     for size in SIZES:
         cfg = ModelConfig.for_size(size)
         n = count_parameters(cfg)

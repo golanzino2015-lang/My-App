@@ -92,3 +92,12 @@ Normal choices made while building MyBrain, each with one line of reasoning.
 - **After `/train` finishes, it teaches the brain with the conversations automatically** (only if `data/conversations/` has some), with only the brain's answers in the loss.
 - **Model download:** into `cache/teachers/`. If Hugging Face's fast download method fails (some networks block its servers), the regular one is used automatically.
 - **`/update` was added** so new versions reach you without reinstalling. It never touches data/, runs/, brains/, logs/, cache/, .venv/ or settings.json, and refuses odd file names in the download.
+
+## The xl size (about 1 billion parameters), added later on request
+- **xl = width 2,048, 19 layers, 16 heads (head size 128), vocabulary 32,768, context 2,048: 1,028,470,784 parameters.** The user asked for 1 billion and plans to rent an RTX 5090 (32 GB). 19 layers is the depth that reaches 1 billion with this width.
+- **It fits only on 32 GB cards:** 16 bytes per parameter for weights, gradients and AdamW (15.3 GB) plus about 4.3 GB per 2,048-token sequence in bf16; `auto` checks room for 2 sequences. It never fits on 24 GB or on a processor, and `auto` only picks it for about 1 billion tokens of text or more (it must have no more parameters than tokens).
+- **Peak learning rate 3e-4** (lower for bigger models, like the spec's series), total batch at most 262,144 tokens like large, so a step takes seconds, not minutes. Not tuned: no 32 GB card was available.
+- **xl uses the educational web text** (fineweb-edu sample-10BT, about 10 billion tokens), like medium and large.
+- **C stops in the middle of a step.** A step of a big brain has many micro-batches. C now undoes the half-done step (data position and random state go back) instead of finishing it, so it reacts within one micro-batch, and resuming still gives exactly the same losses (tested with dropout on).
+- **Autosave spaces itself out:** it waits at least 50 times as long as the last save took (and at least the setting, 5 minutes). A full xl save is about 16 GB; saving every 5 minutes would slow training and write several terabytes a day to the SSD.
+- **Untested on real hardware:** no 32 GB card here. A 1-layer slice of xl ran forward and backward on the CPU; the memory numbers are the program's own estimates.

@@ -23,7 +23,7 @@ from .checkpoint import CheckpointStore, rng_state, set_rng_state
 from .common import Controls, EmergencyExit, UserError, fmt_int
 from .model import Brain
 
-PEAK_LR = {"tiny": 1e-3, "small": 8e-4, "medium": 6e-4, "large": 4e-4}
+PEAK_LR = {"tiny": 1e-3, "small": 8e-4, "medium": 6e-4, "large": 4e-4, "xl": 3e-4}
 
 
 @dataclass
@@ -91,6 +91,10 @@ def is_oom(exc: BaseException) -> bool:
     return isinstance(exc, RuntimeError) and "out of memory" in str(exc).lower()
 
 
+class _StepCancelled(Exception):
+    """C (or closing the window) during the micro-batches of one long step: the step is undone."""
+
+
 @dataclass
 class TrainState:
     step: int = 0
@@ -142,6 +146,7 @@ class Trainer:
         self.sample_fn = sample_fn
         self.hours_limit = hours_limit
         self.autosave_seconds = autosave_minutes * 60
+        self.base_autosave_seconds = autosave_minutes * 60
         self.on_saved = on_saved
         self.fault_hook = fault_hook          # tests use it to simulate out-of-memory
         self.state = TrainState()
@@ -175,11 +180,22 @@ class Trainer:
         }
 
     def save(self, reason: str = "") -> int:
+        t0 = time.monotonic()
         size = self.store.save_full(self.full_state())
         self.last_save_time = time.monotonic()
+        self._space_autosaves(self.last_save_time - t0)
         if self.on_saved:
             self.on_saved(self.state.step, self.plan.total_steps)
         return size
+
+    def _space_autosaves(self, save_seconds: float) -> None:
+        """Big brains take long to save (a 1B brain writes about 16 GB). Autosave then waits at least
+        50 times as long as one save took, so saving uses at most about 2% of the time (and spares the SSD)."""
+        wanted = max(self.base_autosave_seconds, 50 * save_seconds)
+        if wanted > self.autosave_seconds * 1.2 and wanted > self.base_autosave_seconds:
+            self.screen.print(f"Saving took {save_seconds:.0f} s, so autosave now runs every "
+                              f"{wanted / 60:.0f} minutes to keep training fast.")
+        self.autosave_seconds = wanted
 
     def save_best(self) -> None:
         self.store.save_best({
@@ -275,11 +291,19 @@ class Trainer:
             self.screen.print("Stopping after this step...")
 
     # ------------------------------------------------------------------ one optimizer step
-    def _train_step(self) -> tuple[float, float]:
+    def _train_step(self) -> tuple[float, float] | None:
+        """One optimizer step. Returns None if C stopped it in the middle; then everything is as
+        before the step (data position, random state), so continuing later gives the same result."""
         start_state = self.stream.state()
+        start_rng = rng_state() if self.plan.accum > 1 else None
         while True:
             try:
                 return self._train_step_once()
+            except _StepCancelled:
+                self.optimizer.zero_grad(set_to_none=True)
+                self.stream.load_state(start_state)
+                set_rng_state(start_rng)
+                return None
             except Exception as exc:
                 if not is_oom(exc):
                     raise
@@ -304,6 +328,8 @@ class Trainer:
         self.optimizer.zero_grad(set_to_none=True)
         total = torch.zeros((), device=self.device)
         for i in range(p.accum):
+            if i > 0 and (self.controls.stop_requested or self.controls.emergency.is_set()):
+                raise _StepCancelled()        # long steps (big brains) stop now instead of later
             if self.controls.stop_requested:
                 self._announce_stop()
             x, y = self.stream.next_batch(p.micro_batch)
@@ -452,7 +478,10 @@ class Trainer:
                     break
 
                 # ---- one training step
-                loss, gnorm = self._train_step()
+                res = self._train_step()
+                if res is None:
+                    continue                      # stopped in the middle of the step: undone
+                loss, gnorm = res
                 now = time.monotonic()
                 problem = self._check_health(loss, gnorm)
                 if problem:

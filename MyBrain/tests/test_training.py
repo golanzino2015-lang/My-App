@@ -169,3 +169,68 @@ def test_killing_during_save_leaves_a_loadable_checkpoint(tmp_path):
         assert st is not None, f"no loadable checkpoint after kill at {delay}s"
         assert st["step"] >= 1
         assert st["model"]["w"].numel() == 3_000_000
+
+
+# ----------------------------------------------------------------------------- big brains (xl, about 1 billion)
+
+def test_xl_is_about_one_billion_and_needs_a_32_gb_card():
+    from types import SimpleNamespace
+    from mybrain.hardware import auto_size, fits_memory
+    from mybrain.model import ModelConfig, count_parameters
+    cfg = ModelConfig.for_size("xl")
+    assert 1.0e9 < count_parameters(cfg) < 1.06e9
+    gb = 1024 ** 3
+
+    def gpu(total):
+        return SimpleNamespace(device="cuda", vram_free=int((total - 1) * gb), vram_total=total * gb,
+                               ram_free=32 * gb, ram_total=32 * gb, precision="bf16")
+    assert fits_memory(cfg, gpu(32))
+    assert not fits_memory(cfg, gpu(24))
+    cpu = SimpleNamespace(device="cpu", vram_free=0, vram_total=0, ram_free=28 * gb, ram_total=32 * gb, precision="fp32")
+    assert not fits_memory(cfg, cpu)
+    # Never picked by itself for a normal amount of text (it would be too big for it).
+    size, _ = auto_size(gpu(32), tokens=65e6, flops=200e12, passes=3)
+    assert size != "xl"
+
+
+def test_c_in_the_middle_of_a_long_step_stops_at_once_and_resumes_exactly(tmp_path):
+    # Big brains take long steps (many micro-batches); C must not wait for the whole step.
+    full = make_trainer(tmp_path / "a", total_steps=10, accum=4)
+    assert full.run(say) == "finished"
+    expected = dict(full.losses_this_session)
+
+    controls = Controls()
+    calls = {"n": 0}
+
+    def press_c_during_step_5(micro):           # called before every micro-batch's forward pass
+        calls["n"] += 1
+        if calls["n"] == 4 * 4 + 2:              # the 2nd micro-batch of the 5th step
+            controls.press("c")
+
+    first = make_trainer(tmp_path / "b", total_steps=10, accum=4, controls=controls, fault_hook=press_c_during_step_5)
+    assert first.run(say) == "stopped"
+    assert first.state.step == 4, "the half-done 5th step was undone, not finished"
+    assert calls["n"] == 4 * 4 + 2, "no more micro-batches ran after C"
+
+    second = make_trainer(tmp_path / "b", total_steps=10, accum=4, controls=Controls())
+    assert second.restore(say)
+    assert second.state.step == 4
+    assert second.run(say) == "finished"
+    resumed = dict(second.losses_this_session)
+    for step in range(5, 11):
+        assert resumed[step] == pytest.approx(expected[step], abs=1e-6), step
+
+
+def test_slow_saves_space_out_the_autosave(tmp_path):
+    import time as _time
+    tr = make_trainer(tmp_path, total_steps=4)
+    tr.base_autosave_seconds = tr.autosave_seconds = 0.06
+    original = tr.store.save_full
+
+    def slow_save(state):
+        _time.sleep(0.05)
+        return original(state)
+    tr.store.save_full = slow_save
+    tr.save()
+    assert tr.autosave_seconds >= 50 * 0.05
+    assert any("autosave now runs every" in m for m in tr.screen.lines)

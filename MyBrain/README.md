@@ -99,7 +99,7 @@ since the last save. MyBrain saves automatically every 5 minutes (change it with
 |---|---|
 | `/train` | Train automatically. Continues an unfinished training if there is one. |
 | `/train new` | Start a new brain (old ones are kept). |
-| `/train size=large words=50m hours=3 name=bob` | Same with options, in any order. Sizes: `auto`, `tiny`, `small`, `medium`, `large`. Words: `50m`, `2000000`, `1.5b`. `hours=3` stops after 3 hours and makes the zip. |
+| `/train size=large words=50m hours=3 name=bob` | Same with options, in any order. Sizes: `auto`, `tiny`, `small`, `medium`, `large`, `xl` (1 billion, see below). Words: `50m`, `2000000`, `1.5b`. `hours=3` stops after 3 hours and makes the zip. |
 | `/stop` | Same as pressing C. |
 | `/chat` | Talk to the loaded brain. In chat: `/reset`, `/menu`, `/temp 0.7`. |
 | `/write <text>` | Continue a text once, for example `/write Once upon a time`. |
@@ -157,6 +157,42 @@ said the sky is blue because of nitrogen). You can choose yourself, for example
 
 How fast: on a 4-core processor (no graphics card) the smallest teacher wrote about 11 word-pieces
 per second, so a few hundred conversations per hour at best. A graphics card is many times faster.
+
+## A 1-billion-parameter brain (xl) on a rented RTX 5090
+
+`size=xl` is a brain of **1,028,470,784 parameters** (width 2,048, 19 layers, 16 heads, a
+32,768-token vocabulary, 2,048 tokens of context). Training it needs an NVIDIA card with
+**32 GB** of graphics memory, like an RTX 5090: about 15.3 GB for the brain and its learning
+state plus about 4.3 GB per sequence in a batch. It does not fit on 24 GB cards or on a processor.
+
+You can rent such a computer by the hour. Rented GPU computers usually run Linux; MyBrain works
+there with `start.sh` in a terminal.
+
+1. Rent a machine with an **RTX 5090**, Ubuntu, a recent NVIDIA driver and at least **150 GB of
+   disk** (1 billion words of text and tokens, checkpoints of about 16 GB each, and the teachers).
+2. In its terminal, start `tmux` first, so training goes on if your connection drops
+   (`tmux attach` brings it back). Then:
+   ```
+   wget https://github.com/golanzino2015-lang/My-App/archive/refs/heads/claude/friendly-thompson-qiwod4.zip
+   unzip friendly-thompson-qiwod4.zip && cd My-App-claude-friendly-thompson-qiwod4/MyBrain   # if unzip is missing: sudo apt install unzip
+   ./start.sh
+   ```
+3. `/bench` measures the real speed of every size on that card.
+4. `/chatdata hours=8` lets the biggest teachers (Qwen3 8B and DeepSeek-R1 8B fit there) write
+   conversations.
+5. `/train new size=xl words=1b name=big` downloads about 1 billion words of educational web text,
+   trains, and then learns to talk from the conversations. MyBrain warns once that this takes more
+   than a day; that is expected.
+6. Copy `brains/big-chat.brain.zip` (about 1 GB at 8 bit) to your own PC, into MyBrain's `brains`
+   folder, then `/load big-chat` and `/chat`. It runs on your PC's processor; 32 GB of RAM is
+   plenty (it needs about 4 GB), but it answers only a few words per second (estimate).
+
+Time and cost: a step of an xl brain takes several seconds, and 1 billion words take roughly 1 to 3
+days on an RTX 5090 (estimate: `/bench` on the machine gives the real number). You pay the rental
+for that time, so check the price per hour first. Press C any time: it stops within a moment (in the
+middle of a step if needed), saves, and `/train` continues later exactly where it stopped. Because a
+full save of an xl brain is about 16 GB, autosave waits 50 times as long as one save takes (at least
+5 minutes), so saving costs about 2% of the time.
 
 ## Teaching it to answer
 

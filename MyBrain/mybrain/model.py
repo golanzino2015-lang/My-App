@@ -17,14 +17,16 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# The four brain sizes from the spec. Parameter counts are calculated, not taken from here.
+# The four brain sizes from the spec, plus xl (about 1 billion parameters, for GPUs with 32 GB
+# like the RTX 5090), added later on request. Parameter counts are calculated, not taken from here.
 SIZES: dict[str, dict] = {
     "tiny": dict(dim=128, n_layers=4, n_heads=4, vocab_size=4096, context=256),
     "small": dict(dim=320, n_layers=6, n_heads=5, vocab_size=8192, context=512),
     "medium": dict(dim=512, n_layers=8, n_heads=8, vocab_size=16384, context=512),
     "large": dict(dim=768, n_layers=12, n_heads=12, vocab_size=16384, context=1024),
+    "xl": dict(dim=2048, n_layers=19, n_heads=16, vocab_size=32768, context=2048),
 }
-SIZE_ORDER = ["tiny", "small", "medium", "large"]
+SIZE_ORDER = ["tiny", "small", "medium", "large", "xl"]
 
 
 @dataclass

@@ -27,7 +27,7 @@ from .tokenizer import END, TokenStage, open_tokens
 from .trainer import PEAK_LR, Plan, Trainer, autocast_for, is_oom, make_optimizer
 
 DEFAULT_WORDS = 50_000_000
-TOTAL_BATCH_TOKENS = {"tiny": 32_768, "small": 65_536, "medium": 131_072, "large": 262_144}
+TOTAL_BATCH_TOKENS = {"tiny": 32_768, "small": 65_536, "medium": 131_072, "large": 262_144, "xl": 262_144}
 MIN_STEPS_PER_PASS = 500
 CPU_MICRO_TOKENS = 8192          # CPU: keep one micro-step short so C reacts quickly
 MEASURE_STEPS, MEASURE_WARMUP = 30, 3
@@ -644,7 +644,7 @@ def write_data_sources(paths) -> None:
         "|---|---|---|---|",
     ]
     for key, spec in DATASETS.items():
-        used = "tiny and small brains" if key == "stories" else "medium and large brains"
+        used = "tiny and small brains" if key == "stories" else "medium, large and xl brains"
         cfg = f" (config `{spec['config']}`)" if spec["config"] else ""
         lines.append(f"| {spec['repo']}{cfg} | {used}: {spec['about']} | `{spec['field']}` | {spec['url']} |")
     lines += ["", "The license of each dataset is read from Hugging Face when the text is downloaded and",
