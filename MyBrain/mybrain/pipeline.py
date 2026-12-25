@@ -476,10 +476,27 @@ class Pipeline:
         if c.stop_time:
             self.say(f"Stopped, saved and exported in {time.monotonic() - c.stop_time:.1f} s.")
         self.app.set_loaded(run.name)
+        if run.status == FINISHED and run.kind == "pretrain" and self._learn_to_talk(run):
+            return
         if run.status == FINISHED:
             self.say("Type /chat to talk to it, /teach to teach it answers, or /train new for another brain.")
         else:
             self.say("Type /train to continue or /chat to talk to it.")
+
+    def _learn_to_talk(self, run: Run) -> bool:
+        """After pre-training: if teachers wrote conversations (/chatdata), teach the brain to talk
+        with them right away. Returns True if teaching ran (it prints its own next steps)."""
+        from .chatdata import conv_dir, read_conversations
+        folder = conv_dir(self.paths)
+        convs, _ = read_conversations(folder)
+        if len(convs) < 2:
+            return False
+        self.say("")
+        self.say(f"Last stage: learning to talk from the {len(convs):,} conversations the teachers wrote "
+                 f"(only the brain's answers are learned). Press C to stop; /teach {folder.relative_to(self.paths.root)} continues it.")
+        from .teach import Teacher
+        Teacher(self.app).teach(str(folder))
+        return True
 
     # ------------------------------------------------------------------ export
     def export(self, run: Run, bits: int, source: str = "newest", verify: bool = True, quiet: bool = False) -> dict:

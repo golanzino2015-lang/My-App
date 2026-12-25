@@ -7,3 +7,6 @@ datasets==5.2.0
 rich==15.0.0
 psutil==7.2.2
 pytest==9.2.0
+# Only to run the teacher models (Qwen, DeepSeek) that write conversations for /chatdata.
+# Your own brain does not use it: it is written from scratch in PyTorch.
+transformers==5.27.1

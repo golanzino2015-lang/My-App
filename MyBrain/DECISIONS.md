@@ -78,3 +78,17 @@ Normal choices made while building MyBrain, each with one line of reasoning.
 ## Screen numbers
 - **"running" on the training panel is wall-clock time of the run without pauses, summed over all sessions.** Compute-only time looked too low compared to the clock.
 - **"Words learned" is shown against the planned total (text words x planned passes).** "5.9M / 2.0M" in pass 3 looked like a bug.
+
+## Teachers (/chatdata), added later on request
+- **The user asked to use Qwen and DeepSeek to train the brain while keeping it "from scratch".** That is distillation: the teachers write conversations, the brain starts random and only reads their text. Their weights are never used by the brain.
+- **`transformers` (5.27.1) was added, with the user's go-ahead, only to run the teachers.** The brain itself still uses no library model code. `peft` and `accelerate` were tried and are not needed.
+- **Teachers:** Qwen3 0.6B/1.7B/4B/8B (Apache 2.0) and DeepSeek-R1-Distill Qwen-1.5B / Llama-8B (MIT; the 8B is built on Llama 3.1). None needs a login. Llama itself needs Meta's approval, so it is not in the list (any model name still works with `teacher=`).
+- **Teacher size is picked from graphics memory:** 16-bit weights x 1.2 + 1.5 GB for the batch must fit. On a processor only teachers up to about 2 billion parameters are used, because bigger ones write only a few word-pieces per second.
+- **On a processor `auto` uses Qwen only; on a graphics card Qwen writes 3 of every 4 conversations and DeepSeek 1.** In a real test DeepSeek-R1 1.5B had not finished thinking after 500 word-pieces for any of 4 simple questions, so it is slow, and its everyday answers are weaker than Qwen's.
+- **Qwen runs with thinking switched off** (`enable_thinking=False`), and DeepSeek's thinking part is cut off; only final answers are saved.
+- **Everything is written by the teacher itself:** questions from random topic x person x style seeds, answers as "MyBrain" with a short, plain-English instruction, and a follow-up turn for 40%. No other AI's text is used.
+- **Filters:** unfinished answers, over 200 words, not English, mentioning another AI's name (so the brain does not learn to call itself Qwen), and repeated questions are dropped. Markdown marks are removed. If 20 batches in a row give nothing usable, it stops and says so.
+- **Conversations keep the chat markers in training text** (`<|user|>`, `<|brain|>`, `<|end|>`), so pre-training already learns the `/chat` format. Each message is cleaned on its own, so text inside a message still cannot fake a marker.
+- **After `/train` finishes, it teaches the brain with the conversations automatically** (only if `data/conversations/` has some), with only the brain's answers in the loss.
+- **Model download:** into `cache/teachers/`. If Hugging Face's fast download method fails (some networks block its servers), the regular one is used automatically.
+- **`/update` was added** so new versions reach you without reinstalling. It never touches data/, runs/, brains/, logs/, cache/, .venv/ or settings.json, and refuses odd file names in the download.

@@ -104,6 +104,10 @@ class App:
             self.say(f"Unfinished training: {r.name}, {r.percent():.0f}%")
         else:
             self.say("Unfinished training: none")
+        from .chatdata import count_conversations
+        n_conv = count_conversations(self.paths)
+        if n_conv:
+            self.say(f"Conversations by teachers: {n_conv:,} (/chatdata writes more)")
         self.say("")
         self.say(MENU_HINT)
 
@@ -209,6 +213,18 @@ class App:
         Pipeline(self).train(opts)
         if self.controls.exit_after:
             self.say("Bye.")
+            return False
+
+    def cmd_chatdata(self, cmd: Command):
+        from .chatdata import ChatWriter, chatdata_options
+        ChatWriter(self).run(chatdata_options(cmd))
+        if self.controls.exit_after:
+            self.say("Bye.")
+            return False
+
+    def cmd_update(self, cmd: Command):
+        from .update import update_program
+        if update_program(self):
             return False
 
     def cmd_teach(self, cmd: Command):

@@ -115,6 +115,63 @@ def _parse_txt(text: str):
     return pairs, skipped
 
 
+def parse_conversations(path: Path) -> tuple[list[list[tuple[str, str]]], list[tuple[int, str]]]:
+    """Conversations as lists of (role, text) with role user or brain, from one file or from every
+    .jsonl/.txt file in a folder (like data/conversations). Lines may be {"user", "brain"} pairs or
+    {"messages": [...]} conversations. Returns (conversations, skipped lines)."""
+    path = Path(path)
+    if path.is_dir():
+        files = sorted(p for p in path.iterdir() if p.suffix.lower() in (".jsonl", ".txt") and p.is_file())
+        if not files:
+            raise UserError(f"The folder {path} has no .jsonl or .txt files to teach with.")
+        convs, skipped = [], []
+        for f in files:
+            c, sk = parse_conversations(f)
+            convs += c
+            skipped += [(no, f"{f.name}: {why}") for no, why in sk]
+        return convs, skipped
+    if not path.exists():
+        raise UserError(f"The file {path} does not exist; check the name (for example examples/teach_example.jsonl).")
+    if path.suffix.lower() == ".txt":
+        pairs, skipped = parse_teach_file(path)
+        return [[("user", u), ("brain", b)] for u, b in pairs], skipped
+    if path.suffix.lower() != ".jsonl":
+        raise UserError("/teach needs a .jsonl file, a .txt file with User: and Brain: lines, or a folder of them.")
+    from .data import decode_bytes
+    text, _ = decode_bytes(path.read_bytes())
+    convs, skipped = [], []
+    for no, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            skipped.append((no, "not valid JSON"))
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("messages"), list):
+            conv, why = [], ""
+            for m in obj["messages"]:
+                role = m.get("role") if isinstance(m, dict) else None
+                content = m.get("content") if isinstance(m, dict) else None
+                if role not in ("user", "brain", "assistant") or not isinstance(content, str) or not content.strip():
+                    why = "a message without a user/brain role or text"
+                    break
+                conv.append(("user" if role == "user" else "brain", content.strip()))
+            if not why and not any(r == "brain" for r, _ in conv):
+                why = "no brain answer"
+            if why:
+                skipped.append((no, why))
+            else:
+                convs.append(conv)
+            continue
+        pairs, sk = _parse_jsonl(line)
+        if pairs:
+            convs.append([("user", pairs[0][0]), ("brain", pairs[0][1])])
+        else:
+            skipped.append((no, sk[0][1] if sk else "not a question and answer"))
+    return convs, skipped
+
+
 # ----------------------------------------------------------------------------- tokens and masks
 
 def encode_pair(tok: BrainTokenizer, user: str, brain: str, context: int) -> tuple[list[int], list[int]]:
@@ -132,6 +189,34 @@ def encode_pair(tok: BrainTokenizer, user: str, brain: str, context: int) -> tup
     answer_start = len(prefix)
     x = ids[:-1]
     y = [t if (j + 1) >= answer_start else -100 for j, t in enumerate(ids[1:])]
+    return x, y
+
+
+def encode_conversation(tok: BrainTokenizer, conv: list[tuple[str, str]], context: int) -> tuple[list[int], list[int]]:
+    """Input ids and targets for a conversation; only the brain's answers (and their <|end|>)
+    are learned. If it is too long, the oldest messages are left out."""
+    from .data import clean_text
+    if len(conv) == 2 and conv[0][0] == "user" and conv[1][0] == "brain":
+        return encode_pair(tok, conv[0][1], conv[1][1], context)
+    segs = []
+    for role, text in conv:
+        ids = tok.encode(clean_text(text))
+        segs.append(([USER if role == "user" else BRAIN] + ids + [END], role == "brain"))
+    while len(segs) > 2 and sum(len(s) for s, _ in segs) > context + 1:
+        segs = segs[1:]
+        while segs and segs[0][1]:            # start with a question, not an answer
+            segs = segs[1:]
+    if len(segs) <= 2 or not any(b for _, b in segs):
+        last_q = next((t for r, t in reversed(conv) if r == "user"), "")
+        last_a = next((t for r, t in reversed(conv) if r == "brain"), "")
+        return encode_pair(tok, last_q, last_a, context)
+    ids, learn = [], []
+    for seg, is_brain in segs:
+        ids += seg
+        learn += [False] + [is_brain] * (len(seg) - 1)     # the role marker itself is given
+    ids, learn = ids[: context + 1], learn[: context + 1]
+    x = ids[:-1]
+    y = [t if learn[j + 1] else -100 for j, t in enumerate(ids[1:])]
     return x, y
 
 
@@ -215,8 +300,10 @@ class Teacher:
             path = self.paths.root / path
         t0 = time.monotonic()
         self.say(f"[1/3] Reading {path.name} ...")
-        pairs, skipped = parse_teach_file(path)
-        self.say(f"  Read {len(pairs)} question and answer pairs.")
+        pairs, skipped = parse_conversations(path)
+        turns = sum(sum(1 for r, _ in c if r == "brain") for c in pairs)
+        self.say(f"  Read {len(pairs):,} conversations with {turns:,} answers to learn." if turns != len(pairs)
+                 else f"  Read {len(pairs):,} question and answer pairs.")
         if skipped:
             self.say(f"  Skipped {len(skipped)} line{'s' if len(skipped) != 1 else ''}:")
             for no, why in skipped[:20]:
@@ -225,7 +312,10 @@ class Teacher:
                 self.say(f"    ... and {len(skipped) - 20} more")
         if len(pairs) < 2:
             raise UserError("/teach needs at least 2 good question and answer pairs; check the file format with /help teach.")
-        file_hash = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        h = hashlib.sha256()
+        for f in ([path] if path.is_file() else sorted(p for p in path.iterdir() if p.is_file() and p.suffix.lower() in (".jsonl", ".txt"))):
+            h.update(f.name.encode() + b"\0" + f.read_bytes())
+        file_hash = h.hexdigest()[:16]
         self.say(f"[1/3] done in {time.monotonic() - t0:.1f} s")
 
         run = self._find_or_create_run(brain, path, file_hash, len(pairs))
@@ -293,7 +383,7 @@ class Teacher:
         self.say("[2/3] Preparing ...")
         if not (work / "teach_train.npz").exists():
             (work / "tokenizer.json").write_text(tok.to_str(), encoding="utf-8")
-            rows = [encode_pair(tok, u, b, cfg.context) for u, b in pairs]
+            rows = [encode_conversation(tok, c, cfg.context) for c in pairs]
             order = list(range(len(rows)))
             random.Random(seed).shuffle(order)
             n_val = max(1, len(rows) // 10) if len(rows) >= 10 else 0
@@ -305,9 +395,9 @@ class Teacher:
             save_rows(work / "teach_train.npz", train_rows)
             write_json_atomic(work / "teach_manifest.json", {
                 "pairs": len(pairs), "train_pairs": len(train_rows), "val_pairs": len(val_rows),
-                "words": sum(len(u.split()) + len(b.split()) for u, b in pairs),
+                "words": sum(len(t.split()) for c in pairs for _, t in c),
                 "answer_tokens": sum(sum(1 for t in y if t != -100) for _, y in train_rows),
-                "sample_question": (val_pairs[0][0] if val_pairs else pairs[0][0])})
+                "sample_question": (val_pairs[0][0][1] if val_pairs else pairs[0][0][1])})
         manifest = read_json(work / "teach_manifest.json")
         train_rows = load_rows(work / "teach_train.npz")
         val_path = work / "teach_val.npz"
@@ -332,7 +422,7 @@ class Teacher:
                                     "threads": hw.cpu_threads}
             run.save()
         plan = Plan.from_dict(run.data["plan"])
-        self.say(f"[2/3] done in {time.monotonic() - t0:.1f} s: {manifest['train_pairs']} pairs to learn from, "
+        self.say(f"[2/3] done in {time.monotonic() - t0:.1f} s: {manifest['train_pairs']:,} conversations to learn from, "
                  f"{manifest['val_pairs']} kept aside to check; {plan.max_passes} passes, {plan.total_steps} steps")
 
         torch.manual_seed(seed)

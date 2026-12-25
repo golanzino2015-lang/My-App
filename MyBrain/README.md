@@ -103,7 +103,8 @@ since the last save. MyBrain saves automatically every 5 minutes (change it with
 | `/stop` | Same as pressing C. |
 | `/chat` | Talk to the loaded brain. In chat: `/reset`, `/menu`, `/temp 0.7`. |
 | `/write <text>` | Continue a text once, for example `/write Once upon a time`. |
-| `/teach <file>` | Teach the loaded brain to answer questions (see below). |
+| `/chatdata` | Let Qwen and DeepSeek write conversations for your brain to learn from (see below). Options: `teacher=auto`, `conversations=10000`, `hours=3`. |
+| `/teach <file>` | Teach the loaded brain to answer questions (see below). A folder works too, like `/teach data/conversations`. |
 | `/brains` | List your brains. |
 | `/load <name or number>` | Load a brain from the list. |
 | `/info` | Everything about the loaded brain. |
@@ -113,10 +114,49 @@ since the last save. MyBrain saves automatically every 5 minutes (change it with
 | `/export bits=4` | Make the zip of the loaded brain again with other compression. |
 | `/delete <name>` | Delete a brain and its checkpoints (asks you to type the name). |
 | `/clean` | Free disk space from old checkpoints and downloaded text (asks first). |
+| `/update` | Get the newest version of MyBrain. Your brains, text and settings are kept. |
 | `/help` | List commands; `/help train` explains one with examples. |
 | `/exit` | Close MyBrain. |
 
 Typing text without a `/` sends it to the loaded brain as a chat message.
+
+## Teachers: Qwen and DeepSeek help your brain learn to talk
+
+Your brain still starts from zero. But it can learn from **teachers**: bigger open models
+(Qwen by Alibaba, Apache 2.0 license; DeepSeek-R1, MIT license) that run on your own PC and write
+conversations for it. Your brain never gets their weights; it only reads what they write. This is
+called distillation, and it is how small models learn to talk well.
+
+1. `/chatdata` downloads the teacher once (into `cache/teachers/`) and lets it write
+   conversations into `data/conversations/`: questions on many topics in many styles, short
+   friendly answers as "MyBrain", and some follow-up questions. Bad answers are thrown away
+   (unfinished, too long, mentioning another AI's name, not English, duplicates).
+2. `/train new` learns from them together with your other text, with the same chat markers that
+   `/chat` uses, and at the end teaches the brain to talk with them automatically (a new brain
+   `<name>-chat`, where only the answers are learned).
+3. `/chat` to talk to it.
+
+Press C any time: every finished batch of conversations is already saved, and `/chatdata`
+continues from there. More conversations help: run it overnight. Disk space is not the limit
+(10,000 conversations are only about 10 MB); the teacher's speed is.
+
+**Which teacher?** `teacher=auto` picks the biggest Qwen that fits your graphics card, and on a
+graphics card also the biggest DeepSeek (Qwen writes 3 of every 4 conversations: DeepSeek
+"thinks" a long time before each answer).
+
+| Your NVIDIA card | Qwen teacher | DeepSeek teacher | Download |
+|---|---|---|---|
+| none (processor) | Qwen3 0.6B | (not used: too slow) | 1.4 GB |
+| 8 GB | Qwen3 1.7B | DeepSeek-R1 1.5B | 4 + 3.5 GB |
+| 12 to 16 GB | Qwen3 4B | DeepSeek-R1 1.5B | 8 + 3.5 GB |
+| 24 GB and more | Qwen3 8B | DeepSeek-R1 8B (Llama-based) | 16 + 16 GB |
+
+Bigger teachers write much better answers: the smallest one makes clear mistakes (in our test it
+said the sky is blue because of nitrogen). You can choose yourself, for example
+`/chatdata teacher=qwen-4b`, `teacher=deepseek`, or any Hugging Face model name.
+
+How fast: on a 4-core processor (no graphics card) the smallest teacher wrote about 11 word-pieces
+per second, so a few hundred conversations per hour at best. A graphics card is many times faster.
 
 ## Teaching it to answer
 
@@ -166,10 +206,21 @@ more parameters and were trained on thousands of times more text).
   many topics, but facts are often wrong and it does not reason.
 - After `/teach`, it answers in the right style, but its answers are only as good as its small
   knowledge.
+- With many teacher conversations (`/chatdata`), it learns to chat much better: friendly, on-topic
+  answers in good English. It still knows far less than its teachers and makes up facts; a brain
+  of 34 to 98 million parameters cannot hold what a model of billions holds.
 
 It is a real language model that you trained yourself, which is the fun part.
 
 ## Common problems
+
+- **The teacher download is very slow or stops ("downloaded a large amount without being logged
+  in").** Hugging Face limits downloads without an account. Make a free account on
+  huggingface.co, create a token (Settings, Access Tokens), and in the MyBrain folder run
+  `.venv\Scripts\hf auth login` (Windows) or `.venv/bin/hf auth login` (Linux), then `/chatdata`
+  again. It continues the download where it stopped.
+- **The teacher does not fit ("does not fit in the memory").** Choose a smaller one, for example
+  `/chatdata teacher=qwen-1.7b`, and close other programs that use the graphics card.
 
 | Problem | Fix |
 |---|---|

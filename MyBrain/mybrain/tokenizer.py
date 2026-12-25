@@ -124,6 +124,8 @@ class TokenStage:
                 continue
             text = doc["t"]
             back = tok.decode(tok.encode(text))
+            for marker in SPECIAL_TOKENS:          # conversations keep their chat markers; decoding drops them
+                text = text.replace(marker, "")
             if back != text:
                 raise UserError("The new tokenizer could not turn a sample of text back into the same text; "
                                 "the details are in logs/error.log, please report it.")

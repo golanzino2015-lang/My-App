@@ -16,6 +16,16 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
               "speed and trains with a live screen. If a training is unfinished, /train continues it.\n"
               "Keys while training: C stop and save, P pause, S save now, T sample, H help.\n"
               "Examples:\n  /train\n  /train new\n  /train size=tiny words=2m\n  /train size=large words=50m hours=3 name=bob"),
+    "chatdata": ("Let Qwen and DeepSeek write conversations for your brain to learn from.",
+                 "/chatdata [teacher=auto] [conversations=10000] [hours=3]",
+                 "Open models run on your PC as teachers and write short conversations (questions and answers)\n"
+                 "into data/conversations/. Your brain still starts from zero: it never gets their weights, it\n"
+                 "only reads what they write. /train then learns from them and ends by teaching the brain to talk.\n"
+                 "teacher=auto picks the biggest Qwen (and DeepSeek on a GPU) that fits your PC. Others:\n"
+                 "  qwen, deepseek, both, qwen-0.6b, qwen-1.7b, qwen-4b, qwen-8b, deepseek-1.5b, deepseek-8b,\n"
+                 "  or any Hugging Face model name like Qwen/Qwen3-4B.\n"
+                 "Keys: C stop (all written conversations are kept), P pause, T show a conversation.\n"
+                 "Examples:\n  /chatdata\n  /chatdata conversations=50k\n  /chatdata teacher=qwen-4b hours=8"),
     "stop": ("Stop training (same as pressing C).", "/stop",
              "Only works while training: type /stop and Enter, or simply press C."),
     "chat": ("Talk to the loaded brain.", "/chat",
@@ -42,6 +52,9 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
                "You must type the name again to confirm."),
     "clean": ("Free disk space used by checkpoints and caches.", "/clean",
               "Shows what can be removed and asks before deleting. Unfinished trainings are kept."),
+    "update": ("Get the newest version of MyBrain.", "/update",
+               "Downloads the newest program files and replaces the old ones. Your brains, text, conversations,\n"
+               "checkpoints and settings are kept. MyBrain closes afterwards; open it again."),
     "help": ("List commands, or explain one.", "/help [command]", "Example:\n  /help train"),
     "exit": ("Close MyBrain safely.", "/exit", ""),
 }
@@ -49,6 +62,7 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
 OPTIONS = {
     "train": {"size", "words", "hours", "name"},
     "export": {"bits"},
+    "chatdata": {"teacher", "conversations", "hours"},
 }
 FLAGS = {"train": {"new"}}
 MIN_WORDS = 10_000
@@ -124,7 +138,7 @@ def _parse_options(cmd: Command) -> None:
 
 def _example(cmd: str, key: str) -> str:
     return {"size": "size=small", "words": "words=50m", "hours": "hours=3", "name": "name=bob",
-            "bits": "bits=4"}.get(key, f"{key}=...")
+            "bits": "bits=4", "teacher": "teacher=qwen", "conversations": "conversations=10000"}.get(key, f"{key}=...")
 
 
 def train_options(cmd: Command) -> dict:

@@ -23,6 +23,7 @@ SPECIAL_TOKENS = ["<|end|>", "<|user|>", "<|brain|>", "<|pad|>"]
 OWN_EXTENSIONS = (".txt", ".md", ".jsonl")
 MIN_OFFLINE_WORDS = 100_000
 VALIDATION_FRACTION = 0.01
+TEACHER_SOURCE = "conversations written by teachers"
 MAX_DOC_WORDS = 1000          # own .txt/.md files are cut into pieces of at most this many words
 MIN_DOC_WORDS = 5             # "nearly empty" documents are dropped
 MIN_DOC_CHARS = 20
@@ -113,8 +114,33 @@ def split_into_documents(text: str, max_words: int = MAX_DOC_WORDS) -> list[str]
     return docs
 
 
+class ChatDoc(str):
+    """A conversation that is already cleaned and written with the chat markers
+    (<|user|> ... <|end|><|brain|> ... <|end|>). It is not cleaned again, so the markers stay and
+    the brain learns the same chat format that /chat uses."""
+
+
+def render_conversation(messages) -> "ChatDoc | None":
+    """{"messages": [{"role": "user"/"brain"/"assistant", "content": ...}, ...]} as one document."""
+    parts = []
+    for m in messages:
+        if not isinstance(m, dict):
+            return None
+        role, content = m.get("role"), m.get("content")
+        if role not in ("user", "brain", "assistant") or not isinstance(content, str):
+            return None
+        text = clean_text(content).strip()
+        if not text:
+            return None
+        parts.append(("<|user|>" if role == "user" else "<|brain|>") + text + "<|end|>")
+    if not any(p.startswith("<|brain|>") for p in parts):
+        return None
+    return ChatDoc("".join(parts))
+
+
 def jsonl_texts(text: str) -> tuple[list[str], int]:
-    """Texts from a .jsonl file: the 'text' field (or 'content'/'body'), else all strings."""
+    """Texts from a .jsonl file: conversations ("messages"), the 'text' field (or
+    'content'/'body'), else all strings."""
     out, bad = [], 0
     for line in text.splitlines():
         line = line.strip()
@@ -130,6 +156,13 @@ def jsonl_texts(text: str) -> tuple[list[str], int]:
             continue
         if not isinstance(obj, dict):
             bad += 1
+            continue
+        if isinstance(obj.get("messages"), list):
+            doc = render_conversation(obj["messages"])
+            if doc is None:
+                bad += 1
+            else:
+                out.append(doc)
             continue
         for key in ("text", "content", "body"):
             if isinstance(obj.get(key), str):
@@ -148,6 +181,9 @@ def own_files(paths: Paths) -> list[Path]:
     if not paths.data.exists():
         return []
     files = [p for p in paths.data.rglob("*") if p.is_file() and p.suffix.lower() in OWN_EXTENSIONS]
+    # From the teachers' folder only the conversations themselves (not its SOURCES.md table).
+    conv = paths.data / "conversations"
+    files = [p for p in files if p.parent != conv or p.suffix.lower() == ".jsonl"]
     return sorted(files, key=lambda p: str(p.relative_to(paths.data)).lower())
 
 
@@ -159,7 +195,10 @@ def read_own_file(path: Path) -> tuple[list[str], str, int]:
         texts, bad = jsonl_texts(text)
         docs = []
         for t in texts:
-            docs.extend(split_into_documents(t) if len(t.split()) > MAX_DOC_WORDS else [t])
+            if isinstance(t, ChatDoc) or len(t.split()) <= MAX_DOC_WORDS:
+                docs.append(t)                      # conversations are never cut apart
+            else:
+                docs.extend(split_into_documents(t))
         return docs, enc, bad
     return split_into_documents(text), enc, 0
 
@@ -402,7 +441,7 @@ class TextStage:
     def _add(self, prog: dict, seen: set[str], text: str, source: str) -> int:
         """Clean one document and keep it unless it is empty or a duplicate. Returns words kept."""
         src = prog["sources"].setdefault(source, {"docs": 0, "words": 0, "dups_removed": 0, "empty_dropped": 0})
-        text = clean_text(text)
+        text = text if isinstance(text, ChatDoc) else clean_text(text)
         if is_nearly_empty(text):
             prog["empty_dropped"] += 1
             src["empty_dropped"] += 1
@@ -451,8 +490,13 @@ class TextStage:
                 prog["files_done"].append(rel)
                 continue
             words = 0
+            teacher_text = rel.replace("\\", "/").startswith("conversations/")
+            source = TEACHER_SOURCE if teacher_text else "your files"
+            if teacher_text:
+                prog["sources"].setdefault(source, {"docs": 0, "words": 0, "dups_removed": 0, "empty_dropped": 0,
+                                                    "license": "written by open teacher models (see data/conversations/SOURCES.md)"})
             for i, doc in enumerate(docs):
-                words += self._add(prog, seen, doc, "your files")
+                words += self._add(prog, seen, doc, source)
                 if prog["words"] >= target:
                     break
                 if i % 500 == 0 and (self.controls.stop_requested or self.controls.emergency.is_set()):
@@ -466,7 +510,8 @@ class TextStage:
             self._commit(prog)
             self._check_stop(prog, rollback=False)
         own = prog["sources"].get("your files", {}).get("words", 0)
-        self.say(f"Your files gave {own:,} words.")
+        taught = prog["sources"].get(TEACHER_SOURCE, {}).get("words", 0)
+        self.say(f"Your files gave {own:,} words" + (f", and the teachers' conversations {taught:,} words." if taught else "."))
 
     # -- download
     def _download(self, prog: dict, seen: set[str], target: int, dataset_key: str) -> None:
