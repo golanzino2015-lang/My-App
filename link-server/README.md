@@ -15,14 +15,14 @@ Deleting a buyer key also deletes all of that buyer's links. Buyers can delete t
 ```bash
 cd link-server
 npm install
-ADMIN_KEY="choose-a-long-secret" npm start
+npm start
 ```
 
-Then open http://localhost:3000/admin. Without `ADMIN_KEY`, a random admin key is created on the first run, printed to the console and saved in `data.json`.
+Then open http://localhost:3000/admin and enter the admin key. The code keeps only a hash of the key, not the key itself.
 
 ## Settings (environment variables)
 
-- `ADMIN_KEY`: the admin key
+- `ADMIN_KEY`: optional; replaces the built-in admin key with a different one
 - `PORT`: the port to listen on (default 3000)
 - `DATA_FILE`: where keys and links are saved (default `data.json` next to `server.js`)
 

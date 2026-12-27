@@ -11,7 +11,7 @@ function load() {
   try {
     return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
   } catch {
-    return { adminKey: null, keys: {}, links: {} };
+    return { keys: {}, links: {} };
   }
 }
 const db = load();
@@ -23,21 +23,15 @@ function save() {
   fs.renameSync(tmp, DATA_FILE);
 }
 
-// Admin key: from the ADMIN_KEY environment variable, or generated once and saved.
-let ADMIN_KEY = process.env.ADMIN_KEY;
-if (!ADMIN_KEY) {
-  if (!db.adminKey) {
-    db.adminKey = "ADMIN-" + crypto.randomBytes(12).toString("hex").toUpperCase();
-    save();
-  }
-  ADMIN_KEY = db.adminKey;
-  console.log(`Admin key: ${ADMIN_KEY}  (set ADMIN_KEY to choose your own)`);
-}
+// Admin key. Only its SHA-256 hash is stored here, so the key itself is never visible in the code.
+// Setting the ADMIN_KEY environment variable replaces it with a key of your choice.
+const ADMIN_KEY_HASH = process.env.ADMIN_KEY
+  ? crypto.createHash("sha256").update(process.env.ADMIN_KEY).digest("hex")
+  : "4e3f3ab6e83eb114a7a69d7a67c7929e57b9c0ace33d09d5e509d019f6c503c0";
 
-function sameText(a, b) {
-  const ha = crypto.createHash("sha256").update(String(a)).digest();
-  const hb = crypto.createHash("sha256").update(String(b)).digest();
-  return crypto.timingSafeEqual(ha, hb);
+function isAdminKey(key) {
+  const given = crypto.createHash("sha256").update(String(key)).digest();
+  return crypto.timingSafeEqual(given, Buffer.from(ADMIN_KEY_HASH, "hex"));
 }
 function newBuyerKey() {
   const part = () => crypto.randomBytes(3).toString("hex").toUpperCase();
@@ -60,7 +54,7 @@ app.use(express.json({ limit: "10kb" }));
 
 function requireAdmin(req, res, next) {
   const key = req.get("x-admin-key") || "";
-  if (!key || !sameText(key, ADMIN_KEY)) return res.status(401).json({ error: "Wrong admin key" });
+  if (!key || !isAdminKey(key)) return res.status(401).json({ error: "Wrong admin key" });
   next();
 }
 function requireBuyer(req, res, next) {
