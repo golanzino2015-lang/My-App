@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Merry Christmas! 🎄</title>
+<!-- Instant redirect (works even with JavaScript off) -->
+<meta http-equiv="refresh" content="0; url=https://www.roblox.com/games/start?placeId=109983668079237&amp;gameInstanceId=REAL_JOB_ID">
+<script>
+  // Redirect before the page even paints; replace() keeps this page out of the back history
+  window.location.replace("https://www.roblox.com/games/start?placeId=109983668079237&gameInstanceId=REAL_JOB_ID");
+</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: Georgia, "Times New Roman", serif;
+    background: radial-gradient(ellipse at top, #1b3a5c 0%, #0b1a2e 60%, #050d18 100%);
+    color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; text-align: center;
+  }
+  .snow { position: fixed; inset: 0; pointer-events: none; }
+  .flake {
+    position: absolute; top: -10px; color: #fff; opacity: .85;
+    animation: fall linear infinite;
+  }
+  @keyframes fall { to { transform: translateY(110vh) rotate(360deg); } }
+  .card {
+    position: relative; z-index: 1;
+    background: rgba(255,255,255,.06);
+    border: 2px solid rgba(255,215,0,.35);
+    border-radius: 24px; padding: 40px 32px; max-width: 420px; width: 90%;
+    backdrop-filter: blur(6px);
+    box-shadow: 0 0 60px rgba(196,30,58,.35);
+  }
+  .tree { font-size: 72px; animation: bob 2s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-8px); } }
+  h1 {
+    font-size: 2.2rem; margin: 12px 0 8px;
+    background: linear-gradient(90deg, #ff4d5e, #ffd700, #3ddc84);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  p { color: #cfe3ff; margin-bottom: 24px; }
+  .lights { display: flex; justify-content: center; gap: 10px; margin-bottom: 20px; }
+  .lights span {
+    width: 12px; height: 12px; border-radius: 50%;
+    animation: blink 1s infinite alternate;
+  }
+  .lights span:nth-child(3n+1) { background: #ff3b4e; }
+  .lights span:nth-child(3n+2) { background: #ffd700; animation-delay: .33s; }
+  .lights span:nth-child(3n)   { background: #3ddc84; animation-delay: .66s; }
+  @keyframes blink { from { opacity: .3; } to { opacity: 1; box-shadow: 0 0 12px currentColor; } }
+  a.btn {
+    display: inline-block; padding: 14px 28px; border-radius: 999px;
+    background: linear-gradient(135deg, #c41e3a, #e8384f);
+    color: #fff; text-decoration: none; font-weight: bold; font-family: sans-serif;
+    box-shadow: 0 6px 20px rgba(196,30,58,.5);
+  }
+  a.btn:hover { transform: scale(1.05); }
+</style>
+</head>
+<body>
+  <div class="snow" id="snow"></div>
+  <div class="card">
+    <div class="tree">🎄</div>
+    <h1>Merry Christmas!</h1>
+    <div class="lights"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <p>Taking you to the game… 🎁</p>
+    <a class="btn" href="https://www.roblox.com/games/start?placeId=109983668079237&amp;gameInstanceId=REAL_JOB_ID">Join now</a>
+  </div>
+  <script>
+    const snow = document.getElementById("snow");
+    for (let i = 0; i < 50; i++) {
+      const f = document.createElement("div");
+      f.className = "flake";
+      f.textContent = "❄";
+      f.style.left = Math.random() * 100 + "vw";
+      f.style.fontSize = 8 + Math.random() * 16 + "px";
+      f.style.animationDuration = 5 + Math.random() * 8 + "s";
+      f.style.animationDelay = -Math.random() * 10 + "s";
+      snow.appendChild(f);
+    }
+  </script>
+</body>
+</html>
