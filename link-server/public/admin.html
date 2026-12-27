@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin 🎄</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <div class="card center" id="login">
+    <div class="hero">🎅</div>
+    <h1>Admin</h1>
+    <div class="lights"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <p class="sub">Enter the admin key</p>
+    <form id="loginForm">
+      <input id="keyInput" type="password" placeholder="Admin key" autocomplete="off">
+      <button class="mt" type="submit">Unlock 🔑</button>
+    </form>
+    <div class="error" id="loginErr"></div>
+  </div>
+
+  <div id="panel" class="hidden">
+    <div class="topbar">
+      <h1><span class="emoji">🎅</span>Admin Panel</h1>
+      <button class="small ghost" id="logout">Log out</button>
+    </div>
+
+    <div class="card">
+      <h2>Create a buyer key</h2>
+      <form id="createForm" class="row">
+        <input id="label" placeholder="Note (optional), e.g. buyer's name" maxlength="60" autocomplete="off">
+        <button type="submit" class="green">Create</button>
+      </form>
+      <div class="error" id="createErr"></div>
+      <div class="result hidden" id="result">
+        <div style="margin-bottom:8px">✅ New buyer key:</div>
+        <div class="row"><code id="resultKey"></code><button class="small" id="copyResult">Copy</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Buyer keys</h2>
+      <div class="list" id="keys"></div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/common.js"></script>
+<script>
+let key = sessionStorage.getItem("adminKey") || "";
+const H = () => ({ "x-admin-key": key });
+
+function showPanel() { $("login").classList.add("hidden"); $("panel").classList.remove("hidden"); loadKeys(); }
+function showLogin(msg) { $("panel").classList.add("hidden"); $("login").classList.remove("hidden"); $("loginErr").textContent = msg || ""; }
+
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  key = $("keyInput").value.trim();
+  try {
+    await api("POST", "/api/admin/check", H());
+    sessionStorage.setItem("adminKey", key);
+    showPanel();
+  } catch (err) { $("loginErr").textContent = err.message; }
+};
+$("logout").onclick = () => { sessionStorage.removeItem("adminKey"); key = ""; showLogin(); };
+
+$("createForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("createErr").textContent = "";
+  try {
+    const r = await api("POST", "/api/admin/keys", H(), { label: $("label").value });
+    $("resultKey").textContent = r.key;
+    $("result").classList.remove("hidden");
+    $("label").value = "";
+    loadKeys();
+  } catch (err) {
+    if (err.status === 401) return showLogin("Please log in again");
+    $("createErr").textContent = err.message;
+  }
+};
+$("copyResult").onclick = (e) => copyText($("resultKey").textContent, e.target);
+
+async function loadKeys() {
+  let keys;
+  try { ({ keys } = await api("GET", "/api/admin/keys", H())); }
+  catch (err) { if (err.status === 401) showLogin("Please log in again"); return; }
+  const box = $("keys");
+  box.textContent = "";
+  if (!keys.length) return box.append(el("div", { className: "empty", textContent: "No buyer keys yet ❄" }));
+  for (const k of keys) {
+    const copy = el("button", { className: "small", textContent: "Copy" });
+    copy.onclick = () => copyText(k.key, copy);
+    const del = el("button", { className: "small ghost", textContent: "Delete" });
+    del.onclick = async () => {
+      if (!confirm("Delete this key? The buyer loses access and all their links stop working.")) return;
+      await api("DELETE", "/api/admin/keys/" + encodeURIComponent(k.key), H()).catch(() => {});
+      loadKeys();
+    };
+    box.append(el("div", { className: "item" },
+      el("div", { className: "info" },
+        el("div", { textContent: k.label || "No note" }),
+        el("code", { textContent: k.key }),
+        el("div", { className: "meta", textContent: `${k.links} link${k.links === 1 ? "" : "s"} · created ${fmtDate(k.createdAt)}` })),
+      copy, del));
+  }
+}
+
+if (key) api("POST", "/api/admin/check", H()).then(showPanel).catch(() => showLogin());
+</script>
+</body>
+</html>

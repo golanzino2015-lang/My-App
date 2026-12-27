@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Link Panel 🎄</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Key screen -->
+  <div class="card center" id="login">
+    <div class="hero">🎄</div>
+    <h1>Merry Christmas!</h1>
+    <div class="lights"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <p class="sub">Enter your key to open the panel</p>
+    <form id="loginForm">
+      <input id="keyInput" placeholder="BUYER-XXXXXX-XXXXXX-XXXXXX-XXXXXX" autocomplete="off" spellcheck="false">
+      <button class="mt" type="submit">Unlock 🎁</button>
+    </form>
+    <div class="error" id="loginErr"></div>
+  </div>
+
+  <!-- Main panel -->
+  <div id="panel" class="hidden">
+    <div class="topbar">
+      <h1><span class="emoji">🎅</span>Link Panel</h1>
+      <button class="small ghost" id="logout">Log out</button>
+    </div>
+
+    <div class="card">
+      <h2>Create a link</h2>
+      <form id="createForm">
+        <div class="game">
+          <div class="thumb" id="thumb">🎮</div>
+          <div class="fields">
+            <label for="placeId" style="margin-top:0">Place ID</label>
+            <input id="placeId" inputmode="numeric" placeholder="e.g. 109983668079237" autocomplete="off">
+            <div class="gname" id="gameName"></div>
+          </div>
+        </div>
+        <label for="jobId">Job ID</label>
+        <input id="jobId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+        <button class="mt green" type="submit" id="createBtn">Create ✨</button>
+      </form>
+      <div class="error" id="createErr"></div>
+      <div class="result hidden" id="result">
+        <div style="margin-bottom:8px">✅ Your link is ready:</div>
+        <div class="row"><code id="resultLink"></code><button class="small" id="copyResult">Copy</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Your links</h2>
+      <div class="list" id="links"></div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/common.js"></script>
+<script>
+let key = localStorage.getItem("buyerKey") || "";
+const H = () => ({ "x-key": key });
+const linkUrl = (id) => location.origin + "/" + id;
+const gameCache = {};
+
+async function getGame(placeId) {
+  if (!gameCache[placeId]) gameCache[placeId] = api("GET", "/api/game/" + placeId, H()).catch(() => ({}));
+  return gameCache[placeId];
+}
+function setThumb(box, info) {
+  box.textContent = "";
+  if (info && info.image) box.append(el("img", { src: info.image, alt: "", className: "thumb", style: "border:0;width:100%;height:100%" }));
+  else box.textContent = "🎮";
+}
+
+function showPanel() {
+  $("login").classList.add("hidden");
+  $("panel").classList.remove("hidden");
+  loadLinks();
+}
+function showLogin(msg) {
+  $("panel").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  $("loginErr").textContent = msg || "";
+}
+
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  key = $("keyInput").value.trim();
+  try {
+    await api("POST", "/api/buyer/check", H());
+    localStorage.setItem("buyerKey", key);
+    showPanel();
+  } catch (err) { $("loginErr").textContent = err.message; }
+};
+$("logout").onclick = () => { localStorage.removeItem("buyerKey"); key = ""; showLogin(); };
+
+// Show the game's picture next to the Place ID as you type
+let typing;
+$("placeId").oninput = () => {
+  clearTimeout(typing);
+  const id = $("placeId").value.trim();
+  $("gameName").textContent = "";
+  if (!/^\d+$/.test(id)) { setThumb($("thumb")); return; }
+  $("gameName").textContent = "Looking up game…";
+  typing = setTimeout(async () => {
+    const info = await getGame(id);
+    if ($("placeId").value.trim() !== id) return;
+    setThumb($("thumb"), info);
+    $("gameName").textContent = info.name || (info.image ? "" : "Game not found");
+  }, 450);
+};
+
+$("createForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("createErr").textContent = "";
+  $("createBtn").disabled = true;
+  try {
+    const { id } = await api("POST", "/api/links", H(), {
+      placeId: $("placeId").value.trim(),
+      jobId: $("jobId").value.trim(),
+    });
+    $("resultLink").textContent = linkUrl(id);
+    $("result").classList.remove("hidden");
+    loadLinks();
+  } catch (err) {
+    if (err.status === 401) return showLogin("Your key is no longer valid");
+    $("createErr").textContent = err.message;
+  } finally { $("createBtn").disabled = false; }
+};
+$("copyResult").onclick = (e) => copyText($("resultLink").textContent, e.target);
+
+async function loadLinks() {
+  let links;
+  try { ({ links } = await api("GET", "/api/links", H())); }
+  catch (err) { if (err.status === 401) showLogin("Your key is no longer valid"); return; }
+  const box = $("links");
+  box.textContent = "";
+  if (!links.length) return box.append(el("div", { className: "empty", textContent: "No links yet ❄" }));
+  for (const l of links) {
+    const thumb = el("div", { className: "thumb", textContent: "🎮" });
+    const name = el("div", { textContent: "Place " + l.placeId });
+    getGame(l.placeId).then((info) => { setThumb(thumb, info); if (info.name) name.textContent = info.name; });
+    const copy = el("button", { className: "small", textContent: "Copy" });
+    copy.onclick = () => copyText(linkUrl(l.id), copy);
+    const del = el("button", { className: "small ghost", textContent: "Delete" });
+    del.onclick = async () => {
+      if (!confirm("Delete this link? It will stop working.")) return;
+      await api("DELETE", "/api/links/" + l.id, H()).catch(() => {});
+      loadLinks();
+    };
+    box.append(el("div", { className: "item" },
+      thumb,
+      el("div", { className: "info" },
+        name,
+        el("code", { textContent: linkUrl(l.id) }),
+        el("div", { className: "meta", textContent: `Job: ${l.jobId || "any server"} · ${l.clicks} opens · ${fmtDate(l.createdAt)}` })),
+      copy, del));
+  }
+}
+
+if (key) api("POST", "/api/buyer/check", H()).then(showPanel).catch(() => showLogin());
+</script>
+</body>
+</html>
